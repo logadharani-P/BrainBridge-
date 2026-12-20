@@ -1,0 +1,79 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+  Design tokens. Values mirror the BrainBridge palette in docs/ARCHITECTURE.md.
+  RGB triplets are used so Tailwind opacity modifiers (e.g. bg-primary/10) work.
+*/
+@layer base {
+  :root {
+    --bb-bg: 248 250 252; /* #F8FAFC */
+    --bb-card: 255 255 255; /* #FFFFFF */
+    --bb-surface: 241 245 249; /* #F1F5F9 */
+    --bb-primary: 79 70 229; /* #4F46E5 */
+    --bb-primary-hover: 67 56 202; /* #4338CA */
+    --bb-primary-fg: 255 255 255;
+    --bb-fg: 30 41 59; /* #1E293B */
+    --bb-muted: 100 116 139; /* #64748B */
+    --bb-border: 226 232 240; /* #E2E8F0 */
+    --bb-success: 16 185 129; /* #10B981 */
+    --bb-warning: 245 158 11; /* #F59E0B */
+    --bb-error: 239 68 68; /* #EF4444 */
+    color-scheme: light;
+  }
+
+  .dark {
+    --bb-bg: 15 23 42; /* #0F172A */
+    --bb-card: 30 41 59; /* #1E293B */
+    --bb-surface: 39 52 73;
+    --bb-primary: 129 140 248; /* #818CF8 */
+    --bb-primary-hover: 165 180 252;
+    --bb-primary-fg: 15 23 42;
+    --bb-fg: 241 245 249; /* #F1F5F9 */
+    --bb-muted: 148 163 184; /* #94A3B8 */
+    --bb-border: 51 65 85; /* #334155 */
+    --bb-success: 52 211 153;
+    --bb-warning: 251 191 36;
+    --bb-error: 248 113 113;
+    color-scheme: dark;
+  }
+
+  html {
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    @apply bg-bg text-fg font-sans antialiased;
+  }
+
+  :focus-visible {
+    @apply outline-none ring-2 ring-primary ring-offset-2 ring-offset-bg;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer components {
+  .surface-card {
+    @apply rounded-2xl border border-border bg-card shadow-card;
+  }
+
+  .input-base {
+    @apply block w-full rounded-xl border border-border bg-card px-3.5 py-2.5 text-sm text-fg placeholder:text-muted/70 transition-colors focus:border-primary;
+  }
+
+  .label-base {
+    @apply mb-1.5 block text-sm font-medium text-fg;
+  }
+}
