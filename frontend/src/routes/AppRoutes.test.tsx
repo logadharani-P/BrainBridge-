@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -61,6 +61,33 @@ describe('route protection', () => {
 
   it('redirects unauthenticated visitors away from private module routes', () => {
     renderAt('/settings');
+    expect(screen.getByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
+    cleanup();
+    renderAt('/books');
+    expect(screen.getByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
+    cleanup();
+    renderAt('/videos');
+    expect(screen.getByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
+    cleanup();
+    renderAt('/saved');
+    expect(screen.getByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
+    cleanup();
+    renderAt('/history');
+    expect(screen.getByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
+    cleanup();
+    renderAt('/assessments');
+    expect(screen.getByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
+    cleanup();
+    renderAt('/assessments/assessment-1');
+    expect(screen.getByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
+    cleanup();
+    renderAt('/assessments/assessment-1/results/attempt-1');
+    expect(screen.getByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
+    cleanup();
+    renderAt('/gamification');
+    expect(screen.getByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
+    cleanup();
+    renderAt('/study-plan');
     expect(screen.getByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
   });
 

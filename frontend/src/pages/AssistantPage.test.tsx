@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '@/context/ToastContext';
@@ -136,11 +137,13 @@ function renderPage() {
     },
   });
   return render(
-    <ToastProvider>
-      <QueryClientProvider client={queryClient}>
-        <AssistantPage />
-      </QueryClientProvider>
-    </ToastProvider>,
+    <MemoryRouter initialEntries={['/assistant']}>
+      <ToastProvider>
+        <QueryClientProvider client={queryClient}>
+          <AssistantPage />
+        </QueryClientProvider>
+      </ToastProvider>
+    </MemoryRouter>,
   );
 }
 

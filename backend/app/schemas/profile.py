@@ -7,6 +7,15 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.schemas.common import UtcDatetime
+
+from app.schemas.gamification import GamificationSummaryOut
+from app.schemas.personalization import (
+    OverallPerformanceOut,
+    RecommendationOut,
+    TopicInsightOut,
+)
+
 AcademicLevel = Literal["undergraduate", "postgraduate", "diploma", "doctorate"]
 LearningStyle = Literal["visual", "auditory", "reading_writing", "kinesthetic", "mixed"]
 Language = Literal["en", "ta"]
@@ -129,9 +138,32 @@ class DashboardMetrics(BaseModel):
     member_since_days: int = Field(ge=0)
 
 
+class DashboardRecentAttemptOut(BaseModel):
+    attempt_id: str
+    assessment_id: str
+    assessment_title: str
+    status: Literal["in_progress", "submitted"]
+    percentage: float | None = None
+    submitted_at: UtcDatetime | None = None
+
+
+class DashboardInsightsOut(BaseModel):
+    """Compact, real-data summary used by the dashboard."""
+
+    overall: OverallPerformanceOut
+    strongest_topics: list[TopicInsightOut] = Field(default_factory=list)
+    topics_to_revisit: list[TopicInsightOut] = Field(default_factory=list)
+    repeated_mistakes_count: int = 0
+    suggested_next_activity: RecommendationOut | None = None
+    recent_attempts: list[DashboardRecentAttemptOut] = Field(default_factory=list)
+    insufficient_data: list[str] = Field(default_factory=list)
+
+
 class DashboardOut(BaseModel):
     profile: ProfileOut
     metrics: DashboardMetrics
+    gamification: GamificationSummaryOut | None = None
+    insights: DashboardInsightsOut | None = None
 
 
 class HealthOut(BaseModel):

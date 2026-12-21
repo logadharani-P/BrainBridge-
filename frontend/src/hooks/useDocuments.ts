@@ -56,14 +56,14 @@ export function useDocuments(params: DocumentListParams = {}) {
 }
 
 /** Ready documents the student can ground AI answers in. */
-export function useReadyDocuments() {
+export function useReadyDocuments(enabled = true) {
   const { session, userId } = useAuth();
   const token = session?.access_token;
 
   return useQuery({
     queryKey: readyDocumentsQueryKey(userId),
     queryFn: () => api.listDocuments(token as string, { status: 'ready', limit: 50 }),
-    enabled: Boolean(token && userId),
+    enabled: Boolean(token && userId && enabled),
     staleTime: 15_000,
     retry: 1,
   });

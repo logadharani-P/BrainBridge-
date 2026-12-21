@@ -10,8 +10,10 @@ import {
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertCircle, History, RefreshCw, Send, Sparkles } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 
 import { ConversationSidebar } from '@/components/assistant/ConversationSidebar';
+import { DocumentPicker } from '@/components/assistant/DocumentPicker';
 import { MessageBubble, TypingIndicator } from '@/components/assistant/MessageBubble';
 import { Button } from '@/components/common/Button';
 import { ErrorState } from '@/components/common/ErrorState';
@@ -28,6 +30,7 @@ import {
 import { useProfile } from '@/hooks/useProfile';
 import { ApiError, api } from '@/services/api';
 import type {
+  Citation,
   Conversation,
   ConversationDetail,
   Language,
@@ -47,6 +50,13 @@ function errorMessage(error: unknown): string {
   return 'Something went wrong. Please try again.';
 }
 
+function sameDocumentSelection(left: string[], right: string[]): boolean {
+  if (left.length !== right.length) return false;
+  const sortedLeft = [...left].sort();
+  const sortedRight = [...right].sort();
+  return sortedLeft.every((value, index) => value === sortedRight[index]);
+}
+
 interface PendingSend {
   content: string;
 }
@@ -61,6 +71,7 @@ export function AssistantPage() {
   const token = session?.access_token ?? null;
   const queryClient = useQueryClient();
   const toast = useToast();
+  const navigate = useNavigate();
   const { data: profile } = useProfile();
 
   const conversationsQuery = useConversations();
@@ -73,6 +84,8 @@ export function AssistantPage() {
   const [inputError, setInputError] = useState<string | null>(null);
   const [pending, setPending] = useState<PendingSend | null>(null);
   const [sendFailure, setSendFailure] = useState<SendFailure | null>(null);
+  const [selectedDocumentIds, setSelectedDocumentIds] = useState<string[]>([]);
+  const [documentsOpen, setDocumentsOpen] = useState(false);
 
   const detailQuery = useConversation(selectedId);
 
@@ -80,6 +93,7 @@ export function AssistantPage() {
   const endRef = useRef<HTMLDivElement | null>(null);
   const sendingRef = useRef(false);
   const selectedIdRef = useRef<string | null>(null);
+  const activeDocIdsRef = useRef<string[]>([]);
 
   useEffect(() => {
     selectedIdRef.current = selectedId;
@@ -173,6 +187,17 @@ export function AssistantPage() {
     : null;
   const draftLanguage: Language = newChatLanguage ?? profile?.preferred_language ?? 'en';
   const activeLanguage: Language = activeConversation?.language ?? draftLanguage;
+  const activeDocumentIdsSignature = (activeConversation?.active_document_ids ?? []).join('|');
+
+  // Keep the composer's grounding selection in sync with the opened conversation.
+  // The signature only changes when the server's stored selection changes, so a
+  // user's in-progress selection is not overwritten before they send.
+  useEffect(() => {
+    if (!selectedId) return;
+    const ids = activeConversation?.active_document_ids ?? [];
+    activeDocIdsRef.current = ids;
+    setSelectedDocumentIds(ids);
+  }, [selectedId, activeDocumentIdsSignature]);
 
   const messages = useMemo(
     () => detailQuery.data?.messages ?? [],
@@ -213,6 +238,7 @@ export function AssistantPage() {
     setSendFailure(null);
     setInput('');
     setInputError(null);
+    setDocumentsOpen(false);
     setSidebarOpen(false);
   }, []);
 
@@ -222,6 +248,9 @@ export function AssistantPage() {
     setSendFailure(null);
     setInput('');
     setInputError(null);
+    setDocumentsOpen(false);
+    setSelectedDocumentIds([]);
+    activeDocIdsRef.current = [];
     setSidebarOpen(false);
     window.setTimeout(() => inputRef.current?.focus(), 0);
   }, []);
@@ -249,6 +278,16 @@ export function AssistantPage() {
     setPending({ content });
     setInput('');
 
+    const chosenDocumentIds = selectedDocumentIds;
+    const previousActiveIds = activeDocIdsRef.current;
+    const hadConversation = Boolean(selectedId);
+    const selectionUnchanged =
+      hadConversation && sameDocumentSelection(chosenDocumentIds, previousActiveIds);
+    const documentIdsArg =
+      selectionUnchanged || (!hadConversation && chosenDocumentIds.length === 0)
+        ? undefined
+        : chosenDocumentIds;
+
     let targetId = selectedId;
     try {
       if (!targetId) {
@@ -265,7 +304,10 @@ export function AssistantPage() {
         setSelectedId(targetId);
       }
 
-      const result = await api.sendMessage(token, targetId, content);
+      const result =
+        documentIdsArg === undefined
+          ? await api.sendMessage(token, targetId, content)
+          : await api.sendMessage(token, targetId, content, documentIdsArg);
 
       // Cache is updated only with the server-confirmed persisted messages.
       queryClient.setQueryData<ConversationDetail>(
@@ -287,10 +329,15 @@ export function AssistantPage() {
         result.conversation,
         ...(old ?? []).filter((item) => item.id !== result.conversation.id),
       ]);
+      const appliedIds = result.conversation.active_document_ids ?? chosenDocumentIds;
+      activeDocIdsRef.current = appliedIds;
+      setSelectedDocumentIds(appliedIds);
       setPending(null);
     } catch (error) {
       // The backend stores nothing when the AI call fails, so surface the error
-      // with an explicit retry instead of showing a fabricated reply.
+      // with an explicit retry instead of showing a fabricated reply. Restore the
+      // selection the user made in case creating the conversation reset it.
+      setSelectedDocumentIds(chosenDocumentIds);
       setPending(null);
       setSendFailure({ content, message: errorMessage(error) });
     } finally {
@@ -318,6 +365,13 @@ export function AssistantPage() {
     setInputError(null);
     inputRef.current?.focus();
   };
+
+  const handleOpenSource = useCallback(
+    (citation: Citation) => {
+      navigate('/materials', { state: { documentId: citation.document_id } });
+    },
+    [navigate],
+  );
 
   const sidebarProps = {
     conversations,
@@ -506,6 +560,9 @@ export function AssistantPage() {
                       key={message.id}
                       role={message.role}
                       content={message.content}
+                      citations={message.citations}
+                      sources={message.sources}
+                      onOpenSource={handleOpenSource}
                       meta={
                         message.role === 'assistant' && message.model
                           ? `${message.provider ?? 'AI'} · ${message.model}`
@@ -586,6 +643,13 @@ export function AssistantPage() {
                   {inputError}
                 </p>
               )}
+              <DocumentPicker
+                selectedIds={selectedDocumentIds}
+                onChange={setSelectedDocumentIds}
+                open={documentsOpen}
+                onToggle={() => setDocumentsOpen((value) => !value)}
+                disabled={composerDisabled}
+              />
               <div className="flex items-end gap-2 rounded-2xl border border-border bg-bg/60 p-2 focus-within:border-primary">
                 <label htmlFor="assistant-message-input" className="sr-only">
                   Message BrainBridge

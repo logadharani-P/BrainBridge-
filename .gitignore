@@ -28,6 +28,9 @@ env/
 *.sqlite
 *.sqlite3
 
+# Local document storage (development/test fallback for Supabase Storage)
+backend/storage/
+
 # Environment files - never commit real secrets
 .env
 .env.*

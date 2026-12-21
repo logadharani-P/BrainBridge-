@@ -1,11 +1,16 @@
 import type { ReactNode } from 'react';
-import { Bot, UserRound } from 'lucide-react';
+import { Bot, ExternalLink, UserRound } from 'lucide-react';
+
+import type { Citation } from '@/types/api';
 
 export interface MessageBubbleProps {
   role: 'user' | 'assistant';
   content: string;
   meta?: string | null;
   status?: 'sent' | 'pending' | 'failed';
+  citations?: Citation[];
+  sources?: Citation[];
+  onOpenSource?: (citation: Citation) => void;
 }
 
 /** Render a small, safe subset of Markdown (fenced code, headings, lists, bold, inline code). */
@@ -140,7 +145,15 @@ export function MessageBody({ content }: { content: string }) {
   );
 }
 
-export function MessageBubble({ role, content, meta, status = 'sent' }: MessageBubbleProps) {
+export function MessageBubble({
+  role,
+  content,
+  meta,
+  status = 'sent',
+  citations = [],
+  sources = [],
+  onOpenSource,
+}: MessageBubbleProps) {
   if (role === 'user') {
     return (
       <article
@@ -192,6 +205,47 @@ export function MessageBubble({ role, content, meta, status = 'sent' }: MessageB
         <div className="rounded-2xl rounded-tl-md border border-border bg-surface/70 px-4 py-3 text-fg">
           <MessageBody content={content} />
         </div>
+        {sources.length > 0 && (
+          <div
+            aria-label="Answer sources"
+            className="w-full rounded-xl border border-border bg-card/60 px-3 py-2.5"
+          >
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+              Sources from your documents
+            </p>
+            <ul className="mt-1.5 flex flex-wrap gap-1.5">
+              {sources.map((source, index) => (
+                <li key={`${source.document_id}-${source.chunk_index ?? index}-${index}`}>
+                  {onOpenSource ? (
+                    <button
+                      type="button"
+                      onClick={() => onOpenSource(source)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-primary/20 bg-primary/5 px-2 py-1 text-[11px] font-medium text-primary transition-colors hover:bg-primary/10"
+                      aria-label={`Open cited source ${source.label}`}
+                      title={
+                        source.section_title
+                          ? `${source.label} · ${source.section_title}`
+                          : source.label
+                      }
+                    >
+                      {source.label}
+                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                    </button>
+                  ) : (
+                    <span className="inline-flex rounded-lg border border-border bg-surface px-2 py-1 text-[11px] font-medium text-fg">
+                      {source.label}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {citations.length > 0 && (
+              <p className="mt-1.5 text-[11px] text-muted">
+                Every bracketed citation was verified against your uploaded document.
+              </p>
+            )}
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-2 px-1 text-[11px] text-muted">
           <span className="font-medium text-fg/80">BrainBridge</span>
           {meta && <span>{meta}</span>}

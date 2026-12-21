@@ -85,6 +85,7 @@ class Settings(BaseSettings):
     # Resources (Phase 3)
     youtube_api_key: str = ""
     google_books_api_key: str = ""
+    resource_http_timeout_seconds: float = Field(default=15.0, ge=2.0, le=60.0)
 
     # Rate limiting
     rate_limit_enabled: bool = True

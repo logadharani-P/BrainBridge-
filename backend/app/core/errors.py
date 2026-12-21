@@ -218,6 +218,131 @@ class DocumentSourceNotFoundError(NotFoundError):
     message = "That page or slide was not found in this document."
 
 
+# ---------------------------------------------------------------------------
+# Educational resources: books, videos, personalization (Phase 3.1)
+# ---------------------------------------------------------------------------
+
+
+class ResourceProviderError(AppError):
+    """Base class for external book/video provider failures (HTTP 502)."""
+
+    status_code = status.HTTP_502_BAD_GATEWAY
+    code = "resource_provider_error"
+    message = "The resource provider could not complete the request. Please try again."
+
+
+class VideoProviderNotConfiguredError(ConfigurationError):
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    code = "youtube_not_configured"
+    message = (
+        "Video discovery is not configured on the server. Set YOUTUBE_API_KEY in "
+        "the backend environment to enable video search, saving and recommendations."
+    )
+
+
+class ResourceProviderAuthenticationError(ConfigurationError):
+    """The provider rejected the server's credentials or blocked the request."""
+
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    code = "resource_provider_authentication_failed"
+    message = (
+        "The resource provider rejected the server's credentials. Check the "
+        "provider API key configuration."
+    )
+
+
+class ResourceProviderRateLimitError(ResourceProviderError):
+    status_code = status.HTTP_429_TOO_MANY_REQUESTS
+    code = "resource_provider_rate_limited"
+    message = "The resource provider is busy or its quota is exhausted. Please try again later."
+
+
+class ResourceProviderTimeoutError(ResourceProviderError):
+    status_code = status.HTTP_504_GATEWAY_TIMEOUT
+    code = "resource_provider_timeout"
+    message = "The resource provider took too long to respond. Please try again."
+
+
+class ResourceProviderUnavailableError(ResourceProviderError):
+    status_code = status.HTTP_502_BAD_GATEWAY
+    code = "resource_provider_unavailable"
+    message = "The resource provider is temporarily unavailable. Please try again shortly."
+
+
+class ResourceProviderInvalidResponseError(ResourceProviderError):
+    """The provider returned something we cannot safely parse or validate."""
+
+    status_code = status.HTTP_502_BAD_GATEWAY
+    code = "resource_provider_invalid_response"
+    message = "The resource provider returned a response that could not be used. Please try again."
+
+
+class ResourceNotFoundError(NotFoundError):
+    code = "resource_not_found"
+    message = "The requested resource was not found."
+
+
+class DuplicateSavedResourceError(AppError):
+    status_code = status.HTTP_409_CONFLICT
+    code = "resource_already_saved"
+    message = "This resource is already saved."
+
+
+class InvalidResourceQueryError(AppError):
+    status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+    code = "invalid_resource_query"
+    message = "The search query must not be blank."
+
+
+class InvalidResourceProviderError(AppError):
+    status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+    code = "invalid_resource_provider"
+    message = "Unsupported resource provider."
+
+
+# ---------------------------------------------------------------------------
+# Assessments, gamification and learning intelligence (Phase 4 + 5)
+# ---------------------------------------------------------------------------
+
+
+class AssessmentNotSubmittedError(AppError):
+    """Results/review requested before the attempt was submitted."""
+
+    status_code = status.HTTP_409_CONFLICT
+    code = "assessment_not_submitted"
+    message = "Submit this assessment attempt before viewing its results."
+
+
+class InvalidAssessmentAnswerError(AppError):
+    """An answer payload does not match the assessment's questions or types."""
+
+    status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+    code = "invalid_assessment_answer"
+    message = "One or more submitted answers are invalid for this assessment."
+
+
+class VerifiedActivityRequiredError(AppError):
+    """A study-plan item cannot be completed without matching verified activity."""
+
+    status_code = status.HTTP_409_CONFLICT
+    code = "verified_activity_required"
+    message = (
+        "This study-plan task can only be completed after a matching verified "
+        "assessment attempt has been submitted."
+    )
+
+
+class UnsupportedPlanCompletionError(AppError):
+    """The task is informational and has no server-verifiable completion event."""
+
+    status_code = status.HTTP_409_CONFLICT
+    code = "plan_completion_not_supported"
+    message = (
+        "This study-plan task is a suggestion only and cannot be marked complete "
+        "from the client. It has no verified completion signal."
+    )
+
+
 def _payload(code: str, message: str, request_id: str | None) -> dict[str, object]:
     return {"error": {"code": code, "message": message, "request_id": request_id}}
 

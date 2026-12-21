@@ -1,30 +1,32 @@
 import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
-import {
-  ClipboardCheck,
-  Library,
-  PlayCircle,
-  Trophy,
-} from 'lucide-react';
 
 import { ErrorState } from '@/components/common/ErrorState';
 import { PageLoader } from '@/components/common/Spinner';
 import { useAuth } from '@/context/AuthContext';
 import { useProfile } from '@/hooks/useProfile';
 import { AppLayout } from '@/layouts/AppLayout';
+import { AssessmentResultsPage } from '@/pages/AssessmentResultsPage';
+import { AssessmentsPage } from '@/pages/AssessmentsPage';
+import { AssessmentTakePage } from '@/pages/AssessmentTakePage';
 import { AssistantPage } from '@/pages/AssistantPage';
+import { BooksPage } from '@/pages/BooksPage';
 import { ConfigurationRequiredPage } from '@/pages/ConfigurationRequiredPage';
 import { DashboardPage } from '@/pages/DashboardPage';
 import { ForgotPasswordPage } from '@/pages/ForgotPasswordPage';
+import { GamificationPage } from '@/pages/GamificationPage';
+import { HistoryPage } from '@/pages/HistoryPage';
 import { LoginPage } from '@/pages/LoginPage';
-import { ModulePlannedPage } from '@/pages/ModulePlannedPage';
 import { NotFoundPage } from '@/pages/NotFoundPage';
 import { OnboardingPage } from '@/pages/OnboardingPage';
 import { ProfilePage } from '@/pages/ProfilePage';
 import { ProgressPage } from '@/pages/ProgressPage';
 import { RegisterPage } from '@/pages/RegisterPage';
 import { ResetPasswordPage } from '@/pages/ResetPasswordPage';
+import { SavedResourcesPage } from '@/pages/SavedResourcesPage';
 import { SettingsPage } from '@/pages/SettingsPage';
 import { StudyMaterialsPage } from '@/pages/StudyMaterialsPage';
+import { StudyPlanPage } from '@/pages/StudyPlanPage';
+import { VideosPage } from '@/pages/VideosPage';
 
 function OnboardingGate() {
   const location = useLocation();
@@ -121,78 +123,18 @@ export function AppRoutes() {
           <Route index element={<DashboardPage />} />
           <Route path="/assistant" element={<AssistantPage />} />
           <Route path="/materials" element={<StudyMaterialsPage />} />
+          <Route path="/books" element={<BooksPage />} />
+          <Route path="/videos" element={<VideosPage />} />
+          <Route path="/saved" element={<SavedResourcesPage />} />
+          <Route path="/history" element={<HistoryPage />} />
+          <Route path="/assessments" element={<AssessmentsPage />} />
+          <Route path="/assessments/:assessmentId" element={<AssessmentTakePage />} />
           <Route
-            path="/books"
-            element={
-              <ModulePlannedPage
-                title="Books & Resources"
-                phase="Phase 3"
-                icon={Library}
-                summary="Discover real educational books by title, author, or subject."
-                planned={[
-                  'Book search through Google Books / Open Library, called from the backend',
-                  'Covers, descriptions, author details, and legitimate reading links',
-                  'Save favourites and track reading history per student',
-                  'Subject and difficulty filters where reliable metadata exists',
-                ]}
-                requires={['GOOGLE_BOOKS_API_KEY (optional)', 'DATABASE_URL']}
-              />
-            }
+            path="/assessments/:assessmentId/results/:attemptId"
+            element={<AssessmentResultsPage />}
           />
-          <Route
-            path="/videos"
-            element={
-              <ModulePlannedPage
-                title="Video Library"
-                phase="Phase 3"
-                icon={PlayCircle}
-                summary="Find educational videos from the official YouTube Data API."
-                planned={[
-                  'Topic and subject video search using the official YouTube Data API v3',
-                  'Titles, channels, descriptions, thumbnails, and durations',
-                  'Permitted embeds or external links — no scraping',
-                  'Saved videos and watch history per student',
-                ]}
-                requires={['YOUTUBE_API_KEY', 'DATABASE_URL']}
-              />
-            }
-          />
-          <Route
-            path="/assessments"
-            element={
-              <ModulePlannedPage
-                title="Weekly Assessments"
-                phase="Phase 4"
-                icon={ClipboardCheck}
-                summary="Take weekly quizzes and see topic-level feedback from real answers."
-                planned={[
-                  'Subject, topic, difficulty, and question-count selection',
-                  'MCQs and short-answer questions generated with Gemini and schema-validated',
-                  'One-question-at-a-time interface with progress and review',
-                  'Scores, explanations, and topic-wise performance stored per attempt',
-                ]}
-                requires={['GEMINI_API_KEY', 'DATABASE_URL']}
-              />
-            }
-          />
-          <Route
-            path="/gamification"
-            element={
-              <ModulePlannedPage
-                title="Gamified Learning"
-                phase="Phase 4"
-                icon={Trophy}
-                summary="Earn XP, streaks, and badges from real completed learning events."
-                planned={[
-                  'XP ledger validated server-side with duplicate-award protection',
-                  'Daily streaks tracked from genuine activity days',
-                  'Achievements unlocked only when their real conditions are met',
-                  'Weekly learning goals and challenges',
-                ]}
-                requires={['DATABASE_URL']}
-              />
-            }
-          />
+          <Route path="/gamification" element={<GamificationPage />} />
+          <Route path="/study-plan" element={<StudyPlanPage />} />
           <Route path="/progress" element={<ProgressPage />} />
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="/settings" element={<SettingsPage />} />

@@ -19,8 +19,20 @@ from app.services.dashboard_service import DashboardService
 from app.services.documents.service import DocumentService
 from app.services.embeddings import EmbeddingProvider, create_embedding_provider
 from app.services.profile_service import ProfileService
+from app.services.resources import (
+    BookProvider,
+    ResourceService,
+    VideoProvider,
+    create_google_books_provider,
+    create_open_library_provider,
+    create_youtube_provider,
+)
+from app.core.errors import VideoProviderNotConfiguredError
 from app.services.storage import DocumentStorage, create_document_storage
 from app.services.study import FlashcardService, PracticeQuestionService, SummaryService
+from app.services.assessments import AssessmentService
+from app.services.gamification import GamificationService
+from app.services.personalization import LearningIntelligenceService, StudyPlanService
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -76,6 +88,24 @@ def get_ai_provider(settings: SettingsDep) -> AIProvider:
 
 
 AIProviderDep = Annotated[AIProvider, Depends(get_ai_provider)]
+
+
+def get_optional_ai_provider(settings: SettingsDep) -> AIProvider | None:
+    """AI provider for features where non-AI paths must still work.
+
+    Short-answer grading falls back to ``needs_review`` (never an invented
+    score) when the provider is not configured; the route still works for
+    objective question types.
+    """
+    try:
+        return create_ai_provider(settings)
+    except ConfigurationError:
+        return None
+
+
+OptionalAIProviderDep = Annotated[
+    AIProvider | None, Depends(get_optional_ai_provider)
+]
 
 
 # ---------------------------------------------------------------------------
@@ -140,3 +170,104 @@ def get_practice_service(db: DbSession, settings: SettingsDep) -> PracticeQuesti
 
 
 PracticeServiceDep = Annotated[PracticeQuestionService, Depends(get_practice_service)]
+
+
+# ---------------------------------------------------------------------------
+# Phase 3.1 dependencies: resource providers and service
+# ---------------------------------------------------------------------------
+
+
+def get_google_books_provider(settings: SettingsDep) -> BookProvider:
+    return create_google_books_provider(settings)
+
+
+GoogleBooksProviderDep = Annotated[BookProvider, Depends(get_google_books_provider)]
+
+
+def get_open_library_provider(settings: SettingsDep) -> BookProvider:
+    return create_open_library_provider(settings)
+
+
+OpenLibraryProviderDep = Annotated[BookProvider, Depends(get_open_library_provider)]
+
+
+def get_book_providers(
+    google_books: GoogleBooksProviderDep,
+    open_library: OpenLibraryProviderDep,
+) -> dict[str, BookProvider]:
+    return {"google_books": google_books, "open_library": open_library}
+
+
+BookProvidersDep = Annotated[dict[str, BookProvider], Depends(get_book_providers)]
+
+
+def get_optional_youtube_provider(settings: SettingsDep) -> VideoProvider | None:
+    """YouTube provider for resource routes.
+
+    Returns ``None`` when YOUTUBE_API_KEY is missing so book-only endpoints keep
+    working; video endpoints raise the normal 503 configuration error from the
+    service layer when they need it.
+    """
+    try:
+        return create_youtube_provider(settings)
+    except VideoProviderNotConfiguredError:
+        return None
+
+
+OptionalYouTubeProviderDep = Annotated[
+    VideoProvider | None, Depends(get_optional_youtube_provider)
+]
+
+
+def get_resource_service(
+    db: DbSession,
+    settings: SettingsDep,
+    book_providers: BookProvidersDep,
+    video_provider: OptionalYouTubeProviderDep,
+) -> ResourceService:
+    return ResourceService(
+        db,
+        settings,
+        book_providers=book_providers,
+        video_provider=video_provider,
+    )
+
+
+ResourceServiceDep = Annotated[ResourceService, Depends(get_resource_service)]
+
+
+# ---------------------------------------------------------------------------
+# Phase 4 + 5 dependencies: assessments, gamification, learning intelligence
+# ---------------------------------------------------------------------------
+
+
+def get_assessment_service(db: DbSession, settings: SettingsDep) -> AssessmentService:
+    return AssessmentService(db, settings)
+
+
+AssessmentServiceDep = Annotated[AssessmentService, Depends(get_assessment_service)]
+
+
+def get_gamification_service(db: DbSession) -> GamificationService:
+    return GamificationService(db)
+
+
+GamificationServiceDep = Annotated[
+    GamificationService, Depends(get_gamification_service)
+]
+
+
+def get_learning_intelligence_service(db: DbSession) -> LearningIntelligenceService:
+    return LearningIntelligenceService(db)
+
+
+LearningIntelligenceServiceDep = Annotated[
+    LearningIntelligenceService, Depends(get_learning_intelligence_service)
+]
+
+
+def get_study_plan_service(db: DbSession) -> StudyPlanService:
+    return StudyPlanService(db)
+
+
+StudyPlanServiceDep = Annotated[StudyPlanService, Depends(get_study_plan_service)]

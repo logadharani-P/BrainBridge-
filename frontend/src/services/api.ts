@@ -2,6 +2,18 @@ import { env } from '@/config/env';
 import type {
   AIStatus,
   ApiErrorBody,
+  AssessmentDashboardOut,
+  AssessmentDetailOut,
+  AssessmentGenerateRequest,
+  AssessmentListOut,
+  AttemptHistoryOut,
+  AttemptResultOut,
+  AttemptStatus,
+  AttemptSubmitRequest,
+  AttemptTakeOut,
+  BookProvider,
+  BookSearchResponse,
+  BookOut,
   Conversation,
   ConversationCreatePayload,
   ConversationDetail,
@@ -13,9 +25,16 @@ import type {
   DocumentStatusResponse,
   FlashcardGenerateResponse,
   FlashcardListResponse,
+  GamificationActivityListOut,
+  GamificationDashboardOut,
   HealthResponse,
+  HistoryAction,
+  HistoryCreatePayload,
   InterestCategory,
   Language,
+  LearningInsightsOut,
+  MediaType,
+  MistakeExplanationResponse,
   OnboardingPayload,
   PracticeAnswerInput,
   PracticeQuestionGenerateResponse,
@@ -24,12 +43,26 @@ import type {
   Profile,
   ProfileUpdatePayload,
   QuestionType,
+  RecommendationsResponse,
+  ResourceHistoryItem,
+  ResourceHistoryListResponse,
+  ResourceType,
+  SaveBookPayload,
+  SavedBook,
+  SavedResourceListResponse,
+  SavedVideo,
   SendMessageResponse,
   StudyDocument,
+  StudyPlanItemOut,
+  StudyPlanOut,
+  StudyPlanResponse,
   SummaryGenerateResponse,
   SummaryListResponse,
   SummaryOut,
   SummaryType,
+  VideoOut,
+  VideoSearchResponse,
+  XpHistoryOut,
 } from '@/types/api';
 
 export class ApiError extends Error {
@@ -129,6 +162,52 @@ export interface DocumentListParams {
 export interface PageParams {
   limit?: number;
   offset?: number;
+}
+
+export interface BookSearchParams {
+  q: string;
+  provider?: BookProvider;
+  limit?: number;
+  offset?: number;
+}
+
+export interface VideoSearchParams {
+  q: string;
+  limit?: number;
+  page_token?: string;
+}
+
+export interface SavedListParams {
+  resource_type?: ResourceType;
+  limit?: number;
+  offset?: number;
+}
+
+export interface RecommendationParams {
+  media_type?: MediaType;
+  book_provider?: BookProvider;
+  limit?: number;
+}
+
+export interface ResourceHistoryListParams {
+  resource_type?: ResourceType;
+  action?: HistoryAction;
+  limit?: number;
+  offset?: number;
+}
+
+export interface AssessmentHistoryParams {
+  status?: AttemptStatus | 'all';
+  assessment_id?: string;
+  limit?: number;
+  offset?: number;
+}
+
+function encodedBookId(bookId: string): string {
+  // Open Library work IDs contain a slash (for example ``works/OL1W``); the
+  // backend route uses a path converter, so each original segment is encoded
+  // separately while keeping the slash separators intact.
+  return bookId.split('/').map((segment) => encodeURIComponent(segment)).join('/');
 }
 
 export interface SummaryGeneratePayload {
@@ -415,5 +494,244 @@ export const api = {
     request<PracticeSubmitResponse>(
       `/documents/${encodeURIComponent(documentId)}/practice-questions/submit`,
       { method: 'POST', token, body: { answers } },
+    ),
+
+  // -------------------------------------------------------------------------
+  // Books, videos, saved resources, history and recommendations (Phase 3.2)
+  // -------------------------------------------------------------------------
+
+  searchBooks: (token: string, params: BookSearchParams, signal?: AbortSignal) =>
+    request<BookSearchResponse>(
+      withQuery('/resources/books/search', {
+        q: params.q,
+        provider: params.provider,
+        limit: params.limit,
+        offset: params.offset,
+      }),
+      { token, signal },
+    ),
+
+  getBook: (
+    token: string,
+    provider: BookProvider,
+    bookId: string,
+    signal?: AbortSignal,
+  ) =>
+    request<BookOut>(
+      `/resources/books/${encodeURIComponent(provider)}/${encodedBookId(bookId)}`,
+      { token, signal },
+    ),
+
+  saveBook: (token: string, payload: SaveBookPayload) =>
+    request<SavedBook>('/resources/books/saved', {
+      method: 'POST',
+      token,
+      body: payload,
+    }),
+
+  unsaveBook: (token: string, savedId: string) =>
+    request<void>(`/resources/books/saved/${encodeURIComponent(savedId)}`, {
+      method: 'DELETE',
+      token,
+    }),
+
+  searchVideos: (token: string, params: VideoSearchParams, signal?: AbortSignal) =>
+    request<VideoSearchResponse>(
+      withQuery('/resources/videos/search', {
+        q: params.q,
+        limit: params.limit,
+        page_token: params.page_token,
+      }),
+      { token, signal },
+    ),
+
+  getVideo: (token: string, videoId: string, signal?: AbortSignal) =>
+    request<VideoOut>(`/resources/videos/${encodeURIComponent(videoId)}`, {
+      token,
+      signal,
+    }),
+
+  saveVideo: (token: string, videoId: string) =>
+    request<SavedVideo>('/resources/videos/saved', {
+      method: 'POST',
+      token,
+      body: { video_id: videoId },
+    }),
+
+  unsaveVideo: (token: string, savedId: string) =>
+    request<void>(`/resources/videos/saved/${encodeURIComponent(savedId)}`, {
+      method: 'DELETE',
+      token,
+    }),
+
+  listSavedResources: (token: string, params: SavedListParams = {}, signal?: AbortSignal) =>
+    request<SavedResourceListResponse>(
+      withQuery('/resources/saved', {
+        resource_type: params.resource_type,
+        limit: params.limit,
+        offset: params.offset,
+      }),
+      { token, signal },
+    ),
+
+  getRecommendations: (token: string, params: RecommendationParams = {}, signal?: AbortSignal) =>
+    request<RecommendationsResponse>(
+      withQuery('/resources/recommendations', {
+        media_type: params.media_type,
+        book_provider: params.book_provider,
+        limit: params.limit,
+      }),
+      { token, signal },
+    ),
+
+  listResourceHistory: (
+    token: string,
+    params: ResourceHistoryListParams = {},
+    signal?: AbortSignal,
+  ) =>
+    request<ResourceHistoryListResponse>(
+      withQuery('/resources/history', {
+        resource_type: params.resource_type,
+        action: params.action,
+        limit: params.limit,
+        offset: params.offset,
+      }),
+      { token, signal },
+    ),
+
+  recordResourceHistory: (token: string, payload: HistoryCreatePayload) =>
+    request<ResourceHistoryItem>('/resources/history', {
+      method: 'POST',
+      token,
+      body: payload,
+    }),
+
+  // -------------------------------------------------------------------------
+  // Assessments, attempts, grading and results (Phase 4)
+  // -------------------------------------------------------------------------
+
+  getAssessmentDashboard: (token: string, signal?: AbortSignal) =>
+    request<AssessmentDashboardOut>('/assessments/dashboard', { token, signal }),
+
+  listAssessments: (token: string, params: PageParams = {}, signal?: AbortSignal) =>
+    request<AssessmentListOut>(
+      withQuery('/assessments', { limit: params.limit, offset: params.offset }),
+      { token, signal },
+    ),
+
+  generateAssessment: (token: string, payload: AssessmentGenerateRequest) =>
+    request<AssessmentDetailOut>('/assessments/generate', {
+      method: 'POST',
+      token,
+      body: payload,
+    }),
+
+  getAssessment: (token: string, assessmentId: string, signal?: AbortSignal) =>
+    request<AssessmentDetailOut>(
+      `/assessments/${encodeURIComponent(assessmentId)}`,
+      { token, signal },
+    ),
+
+  startAssessmentAttempt: (token: string, assessmentId: string) =>
+    request<AttemptTakeOut>(
+      `/assessments/${encodeURIComponent(assessmentId)}/attempts`,
+      { method: 'POST', token },
+    ),
+
+  getAssessmentAttempt: (
+    token: string,
+    assessmentId: string,
+    attemptId: string,
+    signal?: AbortSignal,
+  ) =>
+    request<AttemptTakeOut>(
+      `/assessments/${encodeURIComponent(assessmentId)}/attempts/${encodeURIComponent(attemptId)}`,
+      { token, signal },
+    ),
+
+  submitAssessmentAttempt: (
+    token: string,
+    assessmentId: string,
+    attemptId: string,
+    payload: AttemptSubmitRequest,
+  ) =>
+    request<AttemptResultOut>(
+      `/assessments/${encodeURIComponent(assessmentId)}/attempts/${encodeURIComponent(attemptId)}/submit`,
+      { method: 'POST', token, body: payload },
+    ),
+
+  getAttemptResults: (
+    token: string,
+    assessmentId: string,
+    attemptId: string,
+    signal?: AbortSignal,
+  ) =>
+    request<AttemptResultOut>(
+      `/assessments/${encodeURIComponent(assessmentId)}/attempts/${encodeURIComponent(attemptId)}/results`,
+      { token, signal },
+    ),
+
+  explainMistake: (
+    token: string,
+    assessmentId: string,
+    attemptId: string,
+    questionId: string,
+  ) =>
+    request<MistakeExplanationResponse>(
+      `/assessments/${encodeURIComponent(assessmentId)}/attempts/${encodeURIComponent(attemptId)}/questions/${encodeURIComponent(questionId)}/explain`,
+      { method: 'POST', token, body: {} },
+    ),
+
+  listAttemptHistory: (
+    token: string,
+    params: AssessmentHistoryParams = {},
+    signal?: AbortSignal,
+  ) =>
+    request<AttemptHistoryOut>(
+      withQuery('/assessments/history', {
+        status: params.status,
+        assessment_id: params.assessment_id,
+        limit: params.limit,
+        offset: params.offset,
+      }),
+      { token, signal },
+    ),
+
+  // -------------------------------------------------------------------------
+  // Gamification: XP ledger, levels, streaks and achievements (Phase 5)
+  // -------------------------------------------------------------------------
+
+  getGamificationDashboard: (token: string, signal?: AbortSignal) =>
+    request<GamificationDashboardOut>('/gamification/dashboard', { token, signal }),
+
+  listXpHistory: (token: string, params: PageParams = {}, signal?: AbortSignal) =>
+    request<XpHistoryOut>(
+      withQuery('/gamification/xp', { limit: params.limit, offset: params.offset }),
+      { token, signal },
+    ),
+
+  listLearningActivity: (token: string, params: PageParams = {}, signal?: AbortSignal) =>
+    request<GamificationActivityListOut>(
+      withQuery('/gamification/activity', { limit: params.limit, offset: params.offset }),
+      { token, signal },
+    ),
+
+  // -------------------------------------------------------------------------
+  // Learning insights, recommendations and study plans (Phase 5)
+  // -------------------------------------------------------------------------
+
+  getLearningInsights: (token: string, signal?: AbortSignal) =>
+    request<LearningInsightsOut>('/learning/insights', { token, signal }),
+
+  getStudyPlan: (token: string, signal?: AbortSignal) =>
+    request<StudyPlanResponse>('/study-plan', { token, signal }),
+
+  generateStudyPlan: (token: string) =>
+    request<StudyPlanOut>('/study-plan/generate', { method: 'POST', token }),
+
+  completeStudyPlanItem: (token: string, itemId: string) =>
+    request<StudyPlanItemOut>(
+      `/study-plan/items/${encodeURIComponent(itemId)}/complete`,
+      { method: 'POST', token },
     ),
 };
