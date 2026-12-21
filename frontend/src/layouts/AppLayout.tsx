@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useState } from 'react';
 import { Outlet } from 'react-router-dom';
 
 import { MobileNav } from '@/components/layout/MobileNav';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { Topbar } from '@/components/layout/Topbar';
 import { ErrorBoundary } from '@/components/common/ErrorBoundary';
+import { PageLoader } from '@/components/common/Spinner';
 import { useProfile } from '@/hooks/useProfile';
 
 const COLLAPSE_KEY = 'brainbridge-sidebar-collapsed';
@@ -42,7 +43,9 @@ export function AppLayout() {
         <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8">
           <div className="mx-auto w-full max-w-6xl animate-fade-in">
             <ErrorBoundary>
-              <Outlet />
+              <Suspense fallback={<PageLoader label="Loading page…" />}>
+                <Outlet />
+              </Suspense>
             </ErrorBoundary>
           </div>
         </main>

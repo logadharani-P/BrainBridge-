@@ -435,6 +435,33 @@ class TestProcessingFailures:
             assert doc.error_code == "invalid_document"
             assert "damaged or corrupted" in doc.error_message
 
+    def test_tampered_storage_path_is_rejected_before_download(
+        self, session_factory: sessionmaker[Session], tmp_path: Path
+    ) -> None:
+        storage = make_storage(tmp_path)
+        with session_factory() as db:
+            doc = upload(db, storage)
+            doc_id = doc.id
+            victim_path = f"{OTHER_USER_ID}/{doc.id}.pdf"
+            storage.upload(victim_path, PDF_BYTES, PDF_MIME)
+            doc.storage_path = victim_path
+            db.commit()
+        run_pipeline(doc_id, session_factory, storage)
+        with session_factory() as db:
+            doc = db.get(Document, doc_id)
+            assert doc.status == "failed"
+            assert doc.error_code == "invalid_document"
+            assert (
+                db.scalar(
+                    select(func.count(DocumentChunk.id)).where(
+                        DocumentChunk.document_id == doc_id
+                    )
+                )
+                == 0
+            )
+        # The other student's stored object is untouched.
+        assert storage.download(victim_path) == PDF_BYTES
+
     def test_corrupt_pptx_zip_fails_with_invalid_document(
         self, session_factory: sessionmaker[Session], tmp_path: Path
     ) -> None:

@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     environment: Literal["development", "test", "production"] = "development"
     log_level: str = "INFO"
     api_v1_prefix: str = "/api/v1"
+    # In production, interactive API docs and the OpenAPI schema are disabled
+    # unless explicitly enabled for a private/staging deployment.
+    public_api_docs: bool = False
 
     # CORS
     cors_origins: list[str] = Field(
@@ -47,6 +50,8 @@ class Settings(BaseSettings):
     supabase_jwks_url: str = ""
     supabase_jwt_secret: str = ""
     supabase_jwt_audience: str = "authenticated"
+    # Expected `iss` claim. Leave empty to derive `<SUPABASE_URL>/auth/v1`.
+    supabase_jwt_issuer: str = ""
 
     # AI provider (Phase 2)
     # `ai_provider` is a plain string rather than a Literal so an unsupported
@@ -118,9 +123,21 @@ class Settings(BaseSettings):
         return ""
 
     @property
+    def resolved_jwt_issuer(self) -> str:
+        if self.supabase_jwt_issuer.strip():
+            return self.supabase_jwt_issuer.strip().rstrip("/")
+        if self.supabase_url.strip():
+            return f"{self.supabase_url.strip().rstrip('/')}/auth/v1"
+        return ""
+
+    @property
     def auth_is_configured(self) -> bool:
         """True when Supabase tokens can actually be verified."""
         return bool(self.supabase_jwt_secret.strip() or self.resolved_jwks_url)
+
+    @property
+    def docs_enabled(self) -> bool:
+        return not self.is_production or self.public_api_docs
 
     @field_validator("ai_provider")
     @classmethod
@@ -152,6 +169,15 @@ class Settings(BaseSettings):
     @property
     def document_max_size_bytes(self) -> int:
         return self.document_max_size_mb * 1024 * 1024
+
+    @property
+    def max_request_body_bytes(self) -> int:
+        """Maximum HTTP request body, leaving multipart overhead above the upload cap.
+
+        JSON endpoints are bounded far below this by their Pydantic field limits;
+        the absolute cap exists to reject oversized buffered/streamed bodies.
+        """
+        return max(1024 * 1024, self.document_max_size_bytes + 1024 * 1024)
 
     @property
     def supabase_storage_configured(self) -> bool:

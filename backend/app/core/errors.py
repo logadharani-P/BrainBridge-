@@ -60,6 +60,12 @@ class RateLimitError(AppError):
     message = "Too many requests. Please slow down and try again shortly."
 
 
+class RequestTooLargeError(AppError):
+    status_code = status.HTTP_413_REQUEST_ENTITY_TOO_LARGE
+    code = "request_too_large"
+    message = "The request body is larger than the server accepts."
+
+
 class ConflictError(AppError):
     """The request raced with another change to the same resource."""
 

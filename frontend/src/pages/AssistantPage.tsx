@@ -8,7 +8,7 @@ import {
   type KeyboardEvent,
 } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { AlertCircle, History, RefreshCw, Send, Sparkles } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
@@ -20,6 +20,7 @@ import { ErrorState } from '@/components/common/ErrorState';
 import { Spinner } from '@/components/common/Spinner';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
+import { useFocusTrap } from '@/hooks/useFocusTrap';
 import {
   conversationQueryKey,
   conversationsQueryKey,
@@ -94,19 +95,16 @@ export function AssistantPage() {
   const sendingRef = useRef(false);
   const selectedIdRef = useRef<string | null>(null);
   const activeDocIdsRef = useRef<string[]>([]);
+  const mobileDrawerRef = useRef<HTMLDivElement | null>(null);
+  const reduceMotion = useReducedMotion();
 
   useEffect(() => {
     selectedIdRef.current = selectedId;
   }, [selectedId]);
 
-  useEffect(() => {
-    if (!sidebarOpen) return;
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') setSidebarOpen(false);
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [sidebarOpen]);
+  useFocusTrap(sidebarOpen, mobileDrawerRef, {
+    onEscape: () => setSidebarOpen(false),
+  });
 
   // ---------------------------------------------------------------------
   // Mutations for sidebar actions and language changes
@@ -417,22 +415,24 @@ export function AssistantPage() {
             <div className="fixed inset-0 z-50 md:hidden">
               <motion.div
                 className="absolute inset-0 bg-slate-950/40"
-                initial={{ opacity: 0 }}
+                initial={reduceMotion ? false : { opacity: 0 }}
                 animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.15 }}
+                exit={reduceMotion ? undefined : { opacity: 0 }}
+                transition={{ duration: reduceMotion ? 0 : 0.15 }}
                 onClick={() => setSidebarOpen(false)}
                 aria-hidden="true"
               />
               <motion.div
+                ref={mobileDrawerRef}
                 role="dialog"
                 aria-modal="true"
                 aria-label="Conversation history"
-                className="absolute inset-y-0 left-0 flex w-80 max-w-[86vw] flex-col bg-card shadow-raised"
-                initial={{ x: '-100%' }}
+                tabIndex={-1}
+                className="absolute inset-y-0 left-0 flex w-80 max-w-[86vw] flex-col bg-card shadow-raised outline-none"
+                initial={reduceMotion ? false : { x: '-100%' }}
                 animate={{ x: 0 }}
-                exit={{ x: '-100%' }}
-                transition={{ duration: 0.2, ease: 'easeOut' }}
+                exit={reduceMotion ? undefined : { x: '-100%' }}
+                transition={{ duration: reduceMotion ? 0 : 0.2, ease: 'easeOut' }}
               >
                 <ConversationSidebar
                   {...sidebarProps}

@@ -303,6 +303,40 @@ Goal: a runnable, authenticated, persisted application shell with no fabricated 
 - [ ] Production hardening not in scope: provider caching/backoff, streaming replies, OCR,
       external worker queue, Redis-backed rate limiting, frontend route code splitting
 
+## Phase 6 — Integration, security and deployment-readiness review (code/local checks done)
+
+- [x] Repository-wide audit of Phase 1–5 backend/frontend integration, auth/profiles,
+      assistant, documents/RAG, resources, assessments, gamification, personalization,
+      database constraints/RLS, security, performance, accessibility and deployment
+      readiness; no features rebuilt and no tests removed.
+- [x] JWT issuer validation (`SUPABASE_JWT_ISSUER` or derived from `SUPABASE_URL`),
+      credentials-free CORS, absolute request-size cap (including chunked bodies),
+      bounded rate-limiter pruning, production API-docs hiding (`PUBLIC_API_DOCS`).
+- [x] Document processing re-verifies stored object path against owner + document id
+      before download; tampered paths fail safely without reading foreign objects.
+- [x] RLS hardening: `0001`–`0005` SQL updated to owner-scoped **read-only** client
+      policies with backend-only writes; old owner-write policy names dropped;
+      `achievement_definitions` remains authenticated read-only; private Storage bucket
+      is owner-folder read-only.
+- [x] Frontend route-level lazy loading + Suspense and Vite vendor chunk splitting;
+      main JS reduced from ~983 kB to ~144 kB and >500 kB warning eliminated.
+- [x] Accessibility: shared focus trap for mobile nav/assistant drawer/assessment submit
+      confirmation/document delete confirmation; Framer Motion respects reduced-motion.
+- [x] Localization scope documented honestly: UI is English-only; `en`/`ta` controls
+      AI-generated content only; post-release i18n plan added.
+- [x] Preview deployment configs (`render.yaml`, `frontend/vercel.json`,
+      `frontend/netlify.toml`) and docs (`docs/DEPLOYMENT.md`,
+      `docs/PRODUCTION_READINESS.md`, `docs/PHASE6_RELEASE_SUMMARY.md`) added; no
+      deployment performed.
+- [x] Regression tests added for JWT issuer, CORS, oversized/chunked requests,
+      production docs hiding and tampered storage path; backend `661 passed`, `pip check`
+      clean, SQLite Alembic chain `upgrade head -> check -> downgrade base`, frontend
+      typecheck, `151 passed / 21 files`, production build succeeds.
+- [ ] External verification still open: live PostgreSQL/Supabase migration + two-user RLS
+      execution, live Supabase Storage/Auth flows, live Gemini and grading-quality review,
+      live resource-provider APIs, real-browser authenticated E2E/responsive/a11y pass,
+      and actual hosting deployment.
+
 ## Engineering rules applied throughout
 
 1. No fabricated runtime data. Empty database → empty state, never sample rows.

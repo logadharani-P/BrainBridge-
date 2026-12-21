@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -42,6 +42,19 @@ function DocumentRow({ document, onOpen, onAsk, onChanged, onDeleted }: Document
   const token = session?.access_token;
   const toast = useToast();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const deleteButtonRef = useRef<HTMLButtonElement>(null);
+  const cancelDeleteRef = useRef<HTMLButtonElement>(null);
+  const confirmWasOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (confirmingDelete) {
+      confirmWasOpenRef.current = true;
+      cancelDeleteRef.current?.focus();
+    } else if (confirmWasOpenRef.current) {
+      confirmWasOpenRef.current = false;
+      deleteButtonRef.current?.focus();
+    }
+  }, [confirmingDelete]);
 
   const retryMutation = useMutation({
     mutationFn: () => api.retryDocument(token as string, document.id),
@@ -170,6 +183,7 @@ function DocumentRow({ document, onOpen, onAsk, onChanged, onDeleted }: Document
             </Button>
           )}
           <Button
+            ref={deleteButtonRef}
             type="button"
             variant="ghost"
             size="sm"
@@ -189,6 +203,11 @@ function DocumentRow({ document, onOpen, onAsk, onChanged, onDeleted }: Document
           role="alertdialog"
           aria-label={`Confirm deleting ${document.filename}`}
           className="mt-3 flex flex-col gap-3 rounded-xl border border-error/30 bg-error/5 p-3.5 sm:flex-row sm:items-center sm:justify-between"
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && !deleteMutation.isPending) {
+              setConfirmingDelete(false);
+            }
+          }}
         >
           <p className="text-sm text-fg">
             Delete <span className="font-semibold">{document.filename}</span>? Its extracted
@@ -196,6 +215,7 @@ function DocumentRow({ document, onOpen, onAsk, onChanged, onDeleted }: Document
           </p>
           <div className="flex shrink-0 items-center gap-2">
             <Button
+              ref={cancelDeleteRef}
               type="button"
               variant="secondary"
               size="sm"

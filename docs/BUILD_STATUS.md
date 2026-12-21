@@ -1,6 +1,6 @@
 # BrainBridge — Build Status
 
-_Last updated: 2026-12-21_
+_Last updated: 2026-12-22_
 
 ## Completed phases
 
@@ -13,6 +13,8 @@ _Last updated: 2026-12-21_
 - **Phase 3.3 — Activity-aware Explainable Personalization (complete)**
 - **Phase 4 — Real Assessments and Meaningful Gamification (complete)**
 - **Phase 5 — Personalized Learning Intelligence and Hardening (complete)**
+- **Phase 6 — Integration, Security, Accessibility and Deployment-Readiness Review
+  (code/local verification complete; external verification pending)**
 
 `/assistant`, `/materials`, `/books`, `/videos`, `/saved`, `/history`,
 `/assessments`, `/assessments/:assessmentId`,
@@ -241,9 +243,9 @@ the v1 router both ways.
 - `backend/alembic/versions/0005_assessments_gamification.py` — additive migration
   creating the ten Phase 4/5 tables with constraints and indexes, plus full downgrade.
 - `backend/supabase/migrations/0005_assessments_gamification_rls.sql` — RLS on all ten
-  tables: owner-scoped policies through `profiles.user_id = auth.uid()`; achievement
-  definitions are read-only for authenticated users; XP/achievements/activities are not
-  client-writable.
+  tables: owner-scoped read-only policies through `profiles.user_id = auth.uid()`;
+  achievement definitions are read-only for authenticated users; all Phase 4/5 tables
+  are non-client-writable (backend service only writes).
 - `backend/tests/assessment_helpers.py` and `backend/tests/test_assessments.py` (25
   tests), `test_gamification.py` (11 tests), `test_personalization.py` (19 tests).
 
@@ -469,8 +471,9 @@ assertions.
 - `backend/alembic/versions/0003_documents.py` — migration `0003_documents` (tables, FKs,
   checks, indexes, pgvector `Vector(EMBEDDING_DIMENSION)` on PostgreSQL, JSON embedding
   fallback on SQLite)
-- `backend/supabase/migrations/0003_documents_rls.sql` — RLS policies for all Phase 2.3
-  tables, owner-scoped through `profiles.user_id = auth.uid()`
+- `backend/supabase/migrations/0003_documents_rls.sql` — owner-scoped read-only RLS
+  policies for all Phase 2.3 tables through `profiles.user_id = auth.uid()`, plus private
+  owner-folder read-only Storage policies
 - `backend/tests/document_helpers.py` — fake embedding/AI/storage helpers and overrides
 - `backend/tests/test_document_validation.py`, `test_document_extraction.py`,
   `test_document_chunking.py`, `test_embeddings.py`, `test_documents_api.py`,
@@ -817,15 +820,78 @@ project:
 
 ## Next recommended step
 
-Phases 1–5 are implemented (APIs, persistence, migrations, frontend workspaces and
-deterministic/evidence-based personalization). Remaining work:
+Phases 1–6 are implemented (APIs, persistence, migrations, frontend workspaces,
+deterministic/evidence-based personalization, and Phase 6 hardening). Remaining work is
+external verification and deployment:
 1. Configure real credentials (Supabase project + private bucket + pgvector, Gemini key,
-   optional Google Books key, YouTube key) and verify live Gemini assessment
-   generation/grading/explanations, Supabase auth/session expiry, and PostgreSQL/RLS
-   execution of migrations `0003`–`0005` and their RLS SQL.
-2. Run a real-device responsive/accessibility audit and a study-plan/AI-grading quality
-   review with real users before production hardening.
-3. Future hardening: provider response caching, upstream 429 retry/backoff, streaming
+   optional Google Books key, YouTube key) and verify live Gemini assistant/grounding/
+   summaries/assessment generation/grading/explanations, Supabase auth/session expiry,
+   and PostgreSQL/RLS execution of migrations `0003`–`0005` and SQL files `0001`–`0005`.
+2. Run a real-device responsive/accessibility audit, authenticated browser E2E, and a
+   human-reviewed grading-quality/sample study-plan review with real users.
+3. Deploy using `docs/DEPLOYMENT.md` and complete the remaining unchecked items in
+   `docs/PRODUCTION_READINESS.md` (post-deploy checks, backup/restore drill, monitoring).
+4. Future hardening: provider response caching, upstream 429 retry/backoff, streaming
    replies, OCR for scanned PDFs, external worker queue for document processing,
-   Redis-backed rate limiting, and client-side route code splitting to reduce the
-   >500 kB bundle warning.
+   Redis/edge-backed rate limiting for multi-instance deployments, and post-release
+   full Tamil UI localization.
+
+## Phase 6 — Integration, security, accessibility and deployment-readiness review (done)
+
+**Changes**
+- **JWT issuer validation**: `SUPABASE_JWT_ISSUER` setting/config plus derivation from
+  `SUPABASE_URL` (`<url>/auth/v1`); `iss` is verified when configured/derived.
+- **CORS**: `allow_credentials=False` (Bearer-token auth only; no cookies).
+- **Request-size cap**: new `backend/app/core/request_size.py` ASGI middleware rejects
+  oversized `Content-Length` and chunked bodies with safe `413 request_too_large`;
+  upload-specific validation remains.
+- **Production docs**: `/docs` and `/openapi.json` disabled when
+  `ENVIRONMENT=production` unless `PUBLIC_API_DOCS=true`; `/` reports `docs: null`.
+- **Rate limiter**: stale client buckets pruned periodically; single-instance limitation
+  documented.
+- **Document processing**: re-verifies `storage_path` matches owner + document id before
+  download; tampered paths fail `invalid_document` without reading foreign objects.
+- **RLS migrations**: `0001`–`0005` now grant authenticated clients owner-scoped
+  `SELECT` only; all Phase 1–5 direct client writes denied (backend service writes);
+  Storage bucket stays private with owner-folder read-only; old owner-write policies are
+  dropped for re-runs/upgrades. The new-user profile trigger remains security-definer so
+  provisioning still works without a client insert policy. `0004`/`0005` comments and
+  `README`/`ARCHITECTURE` updated to match.
+- **Frontend code splitting**: `AppRoutes.tsx` lazy-loads all protected pages with
+  `Suspense`; `AppLayout.tsx` wraps `<Outlet/>` in `Suspense`; `vite.config.ts` adds
+  vendor manual chunks (React, Supabase, Query, router, icons, motion, charts).
+  Main JS chunk reduced from ~983 kB to ~144 kB; largest chunk ~233 kB; the >500 kB
+  build warning is gone.
+- **Accessibility**: shared `frontend/src/hooks/useFocusTrap.ts` for mobile navigation,
+  assistant conversation drawer, assessment submit confirmation and document delete
+  confirmation; Framer Motion drawer transitions respect `useReducedMotion`.
+- **Tests added**: JWT issuer derivation/explicit override; CORS credentials check;
+  oversized `Content-Length` and chunked request-body `413`; production docs hidden/opt-in;
+  tampered storage path rejection. Testing Library async timeout set to 3s for lazy-loaded
+  route imports.
+- **Deployment assets/docs (no deployment performed)**: `render.yaml`,
+  `frontend/vercel.json`, `frontend/netlify.toml`, `docs/DEPLOYMENT.md`,
+  `docs/PRODUCTION_READINESS.md`, `docs/PHASE6_RELEASE_SUMMARY.md`; updated
+  `README.md`, `docs/ARCHITECTURE.md`, `docs/IMPLEMENTATION_PLAN.md` and this file.
+
+**Verification actually run**
+| Check | Command | Result |
+|---|---|---|
+| Backend tests | `.\.venv\Scripts\python.exe -m pytest -q` | **661 passed** |
+| Dependency consistency | `.\.venv\Scripts\python.exe -m pip check` | `No broken requirements found.` |
+| Alembic chain (isolated temp SQLite DB) | `alembic upgrade head` → `alembic check` → `alembic downgrade base` | Reached `0005_assessments_gamification`; `No new upgrade operations detected.`; downgrade to base succeeded |
+| Frontend typecheck | `npm run typecheck` | **0 errors** |
+| Frontend tests | `npm test` | **151 passed / 21 files** |
+| Frontend production build | `npm run build` | Succeeded; largest chunk `vendor-supabase` ~233 kB; no >500 kB warning |
+| Secrets/artifacts audit | `git status`, tracked-file/ignored-file checks | No `.env`, DB, `dist/`, `node_modules/` or real keys tracked; only `.env.example` placeholders |
+
+**Not verified here (missing credentials/browser environment)**
+- Real PostgreSQL/Supabase execution of Alembic migrations (`pgvector`, constraints,
+  indexes, rollback on separate test DB) and two-user RLS execution for all Phase 1–5
+  tables/Storage.
+- Live Gemini calls and human-reviewed grading-quality cases; live YouTube/Google
+  Books/Open Library calls.
+- Real browser authenticated E2E, responsive/theme/keyboard/screen-reader checks, and
+  actual Vercel/Netlify/Render/Railway deployment.
+
+Release recommendation: **Development complete — external verification pending**.

@@ -23,10 +23,11 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.config import Settings, get_settings
 from app.core.errors import AIInvalidResponseError, AppError, InvalidDocumentError
 from app.models.document import Document, DocumentChunk
+from app.models.profile import Profile
 from app.services.documents.chunking import chunk_document
 from app.services.documents.extraction import extract_document
 from app.services.embeddings.base import EmbeddingProvider
-from app.services.storage.base import DocumentStorage
+from app.services.storage.base import DocumentStorage, build_storage_path
 
 logger = logging.getLogger("brainbridge.documents.processor")
 
@@ -106,6 +107,19 @@ def process_document(
             db.commit()
 
             # ---- extracting -------------------------------------------------
+            owner_user_id = db.scalar(
+                select(Profile.user_id).where(Profile.id == document.profile_id)
+            )
+            try:
+                expected_path = build_storage_path(
+                    owner_user_id or "", document.id, document.file_type
+                )
+            except ValueError:
+                expected_path = ""
+            if not owner_user_id or document.storage_path != expected_path:
+                raise InvalidDocumentError(
+                    "The stored document file could not be verified for this student."
+                )
             _set_status(db, document, "extracting")
             data = storage.download(document.storage_path)
             extracted = extract_document(data, document.file_type)

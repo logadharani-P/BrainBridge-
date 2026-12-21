@@ -23,6 +23,7 @@ import {
   useStartAttempt,
   useSubmitAttempt,
 } from '@/hooks/useAssessments';
+import { useFocusTrap } from '@/hooks/useFocusTrap';
 import type {
   AnswerValue,
   AssessmentQuestionPublicOut,
@@ -221,6 +222,7 @@ export function AssessmentTakePage() {
   const [answers, setAnswers] = useState<Record<string, AnswerValue>>({});
   const [confirmOpen, setConfirmOpen] = useState(false);
   const confirmButtonRef = useRef<HTMLButtonElement>(null);
+  const confirmDialogRef = useRef<HTMLDivElement>(null);
 
   const attempt =
     startedAttempt ??
@@ -247,11 +249,12 @@ export function AssessmentTakePage() {
     return () => window.removeEventListener('beforeunload', handler);
   }, [attempt]);
 
-  useEffect(() => {
-    if (confirmOpen) {
-      confirmButtonRef.current?.focus();
-    }
-  }, [confirmOpen]);
+  useFocusTrap(confirmOpen, confirmDialogRef, {
+    initialFocusRef: confirmButtonRef,
+    onEscape: () => {
+      if (!submitAttempt.isPending) setConfirmOpen(false);
+    },
+  });
 
   if (!assessmentId) {
     return (
@@ -711,15 +714,11 @@ export function AssessmentTakePage() {
           }}
         >
           <div
+            ref={confirmDialogRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby="submit-confirm-title"
             className="surface-card w-full max-w-md p-5 sm:p-6"
-            onKeyDown={(event) => {
-              if (event.key === 'Escape' && !submitAttempt.isPending) {
-                setConfirmOpen(false);
-              }
-            }}
           >
             <div className="flex items-start gap-3">
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-warning/10 text-warning">

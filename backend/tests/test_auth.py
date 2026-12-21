@@ -26,20 +26,25 @@ def _settings(**overrides: object) -> Settings:
     return Settings(_env_file=None, **base)  # type: ignore[arg-type]
 
 
-def _token(secret: str, *, exp_delta: int = 3600, aud: str = "authenticated") -> str:
+def _token(
+    secret: str,
+    *,
+    exp_delta: int = 3600,
+    aud: str = "authenticated",
+    iss: str | None = None,
+) -> str:
     now = datetime.now(timezone.utc)
-    return jwt.encode(
-        {
-            "sub": "99999999-9999-9999-9999-999999999999",
-            "email": "student@example.edu",
-            "aud": aud,
-            "role": "authenticated",
-            "iat": now,
-            "exp": now + timedelta(seconds=exp_delta),
-        },
-        secret,
-        algorithm="HS256",
-    )
+    payload: dict[str, object] = {
+        "sub": "99999999-9999-9999-9999-999999999999",
+        "email": "student@example.edu",
+        "aud": aud,
+        "role": "authenticated",
+        "iat": now,
+        "exp": now + timedelta(seconds=exp_delta),
+    }
+    if iss is not None:
+        payload["iss"] = iss
+    return jwt.encode(payload, secret, algorithm="HS256")
 
 
 def test_valid_hs256_token_is_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -73,6 +78,40 @@ def test_wrong_audience_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     with pytest.raises(AuthenticationError):
         decode_access_token(_token(SECRET, aud="service_role"))
+
+
+def test_issuer_is_checked_when_derived_from_supabase_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _settings(
+        supabase_url="https://project-ref.supabase.co",
+        supabase_jwt_secret=SECRET,
+    )
+    monkeypatch.setattr("app.core.security.get_settings", lambda: settings)
+    issuer = "https://project-ref.supabase.co/auth/v1"
+    user = decode_access_token(_token(SECRET, iss=issuer))
+    assert user.id == "99999999-9999-9999-9999-999999999999"
+    with pytest.raises(AuthenticationError):
+        decode_access_token(_token(SECRET, iss="https://other-project.supabase.co/auth/v1"))
+    with pytest.raises(AuthenticationError):
+        decode_access_token(_token(SECRET))
+
+
+def test_explicit_issuer_overrides_derived_value(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = _settings(
+        supabase_url="https://project-ref.supabase.co",
+        supabase_jwt_secret=SECRET,
+        supabase_jwt_issuer="https://issuer.example.test/auth/v1/",
+    )
+    monkeypatch.setattr("app.core.security.get_settings", lambda: settings)
+    user = decode_access_token(
+        _token(SECRET, iss="https://issuer.example.test/auth/v1")
+    )
+    assert user.id == "99999999-9999-9999-9999-999999999999"
+    with pytest.raises(AuthenticationError):
+        decode_access_token(
+            _token(SECRET, iss="https://project-ref.supabase.co/auth/v1")
+        )
 
 
 def test_missing_configuration_raises_configuration_error(

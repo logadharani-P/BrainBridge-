@@ -47,6 +47,16 @@ def decode_access_token(token: str) -> AuthenticatedUser:
         )
 
     audience = settings.supabase_jwt_audience or "authenticated"
+    issuer = settings.resolved_jwt_issuer or None
+    options: dict[str, object] = {
+        "require": ["exp", "sub"] + (["iss"] if issuer else []),
+    }
+    decode_kwargs: dict[str, object] = {
+        "audience": audience,
+        "options": options,
+    }
+    if issuer:
+        decode_kwargs["issuer"] = issuer
 
     try:
         if settings.supabase_jwt_secret.strip():
@@ -54,8 +64,7 @@ def decode_access_token(token: str) -> AuthenticatedUser:
                 token,
                 settings.supabase_jwt_secret.strip(),
                 algorithms=["HS256"],
-                audience=audience,
-                options={"require": ["exp", "sub"]},
+                **decode_kwargs,
             )
         else:
             signing_key = _jwks_client(settings.resolved_jwks_url).get_signing_key_from_jwt(
@@ -65,8 +74,7 @@ def decode_access_token(token: str) -> AuthenticatedUser:
                 token,
                 signing_key.key,
                 algorithms=_ASYMMETRIC_ALGORITHMS,
-                audience=audience,
-                options={"require": ["exp", "sub"]},
+                **decode_kwargs,
             )
     except InvalidTokenError as exc:
         logger.info("Rejected access token: %s", type(exc).__name__)

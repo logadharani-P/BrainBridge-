@@ -1,9 +1,10 @@
-import { useEffect } from 'react';
+import { useRef } from 'react';
 import { NavLink } from 'react-router-dom';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { LogOut, X } from 'lucide-react';
 
 import { useAuth } from '@/context/AuthContext';
+import { useFocusTrap } from '@/hooks/useFocusTrap';
 import { NAV_ITEMS } from '@/routes/navigation';
 
 interface MobileNavProps {
@@ -13,15 +14,9 @@ interface MobileNavProps {
 
 export function MobileNav({ open, onClose }: MobileNavProps) {
   const { signOut } = useAuth();
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const reduceMotion = useReducedMotion();
+  useFocusTrap(open, dialogRef, { onEscape: onClose });
 
   return (
     <AnimatePresence>
@@ -29,22 +24,24 @@ export function MobileNav({ open, onClose }: MobileNavProps) {
         <div className="fixed inset-0 z-50 lg:hidden">
           <motion.div
             className="absolute inset-0 bg-slate-950/40"
-            initial={{ opacity: 0 }}
+            initial={reduceMotion ? false : { opacity: 0 }}
             animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.15 }}
+            exit={reduceMotion ? undefined : { opacity: 0 }}
+            transition={{ duration: reduceMotion ? 0 : 0.15 }}
             onClick={onClose}
             aria-hidden="true"
           />
           <motion.div
+            ref={dialogRef}
             role="dialog"
             aria-modal="true"
             aria-label="Navigation menu"
-            className="absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col bg-card shadow-raised"
-            initial={{ x: '-100%' }}
+            tabIndex={-1}
+            className="absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col bg-card shadow-raised outline-none"
+            initial={reduceMotion ? false : { x: '-100%' }}
             animate={{ x: 0 }}
-            exit={{ x: '-100%' }}
-            transition={{ duration: 0.2, ease: 'easeOut' }}
+            exit={reduceMotion ? undefined : { x: '-100%' }}
+            transition={{ duration: reduceMotion ? 0 : 0.2, ease: 'easeOut' }}
           >
             <div className="flex h-16 items-center justify-between border-b border-border px-4">
               <div className="flex items-center gap-2.5">

@@ -1,3 +1,4 @@
+import { Suspense, lazy } from 'react';
 import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 
 import { ErrorState } from '@/components/common/ErrorState';
@@ -5,28 +6,73 @@ import { PageLoader } from '@/components/common/Spinner';
 import { useAuth } from '@/context/AuthContext';
 import { useProfile } from '@/hooks/useProfile';
 import { AppLayout } from '@/layouts/AppLayout';
-import { AssessmentResultsPage } from '@/pages/AssessmentResultsPage';
-import { AssessmentsPage } from '@/pages/AssessmentsPage';
-import { AssessmentTakePage } from '@/pages/AssessmentTakePage';
-import { AssistantPage } from '@/pages/AssistantPage';
-import { BooksPage } from '@/pages/BooksPage';
 import { ConfigurationRequiredPage } from '@/pages/ConfigurationRequiredPage';
-import { DashboardPage } from '@/pages/DashboardPage';
 import { ForgotPasswordPage } from '@/pages/ForgotPasswordPage';
-import { GamificationPage } from '@/pages/GamificationPage';
-import { HistoryPage } from '@/pages/HistoryPage';
 import { LoginPage } from '@/pages/LoginPage';
 import { NotFoundPage } from '@/pages/NotFoundPage';
-import { OnboardingPage } from '@/pages/OnboardingPage';
-import { ProfilePage } from '@/pages/ProfilePage';
-import { ProgressPage } from '@/pages/ProgressPage';
 import { RegisterPage } from '@/pages/RegisterPage';
 import { ResetPasswordPage } from '@/pages/ResetPasswordPage';
-import { SavedResourcesPage } from '@/pages/SavedResourcesPage';
-import { SettingsPage } from '@/pages/SettingsPage';
-import { StudyMaterialsPage } from '@/pages/StudyMaterialsPage';
-import { StudyPlanPage } from '@/pages/StudyPlanPage';
-import { VideosPage } from '@/pages/VideosPage';
+
+// Protected pages are loaded on demand so the initial public/auth bundle stays
+// small. Each named page export is mapped to a default export for React.lazy.
+const OnboardingPage = lazy(() =>
+  import('@/pages/OnboardingPage').then((module) => ({ default: module.OnboardingPage })),
+);
+const DashboardPage = lazy(() =>
+  import('@/pages/DashboardPage').then((module) => ({ default: module.DashboardPage })),
+);
+const AssistantPage = lazy(() =>
+  import('@/pages/AssistantPage').then((module) => ({ default: module.AssistantPage })),
+);
+const StudyMaterialsPage = lazy(() =>
+  import('@/pages/StudyMaterialsPage').then((module) => ({
+    default: module.StudyMaterialsPage,
+  })),
+);
+const BooksPage = lazy(() =>
+  import('@/pages/BooksPage').then((module) => ({ default: module.BooksPage })),
+);
+const VideosPage = lazy(() =>
+  import('@/pages/VideosPage').then((module) => ({ default: module.VideosPage })),
+);
+const SavedResourcesPage = lazy(() =>
+  import('@/pages/SavedResourcesPage').then((module) => ({
+    default: module.SavedResourcesPage,
+  })),
+);
+const HistoryPage = lazy(() =>
+  import('@/pages/HistoryPage').then((module) => ({ default: module.HistoryPage })),
+);
+const AssessmentsPage = lazy(() =>
+  import('@/pages/AssessmentsPage').then((module) => ({ default: module.AssessmentsPage })),
+);
+const AssessmentTakePage = lazy(() =>
+  import('@/pages/AssessmentTakePage').then((module) => ({
+    default: module.AssessmentTakePage,
+  })),
+);
+const AssessmentResultsPage = lazy(() =>
+  import('@/pages/AssessmentResultsPage').then((module) => ({
+    default: module.AssessmentResultsPage,
+  })),
+);
+const GamificationPage = lazy(() =>
+  import('@/pages/GamificationPage').then((module) => ({
+    default: module.GamificationPage,
+  })),
+);
+const StudyPlanPage = lazy(() =>
+  import('@/pages/StudyPlanPage').then((module) => ({ default: module.StudyPlanPage })),
+);
+const ProgressPage = lazy(() =>
+  import('@/pages/ProgressPage').then((module) => ({ default: module.ProgressPage })),
+);
+const ProfilePage = lazy(() =>
+  import('@/pages/ProfilePage').then((module) => ({ default: module.ProfilePage })),
+);
+const SettingsPage = lazy(() =>
+  import('@/pages/SettingsPage').then((module) => ({ default: module.SettingsPage })),
+);
 
 function OnboardingGate() {
   const location = useLocation();
@@ -117,7 +163,14 @@ export function AppRoutes() {
       <Route path="/reset-password" element={<ResetPasswordPage />} />
 
       <Route element={<ProtectedRoute />}>
-        <Route path="/onboarding" element={<OnboardingPage />} />
+        <Route
+          path="/onboarding"
+          element={
+            <Suspense fallback={<PageLoader label="Loading…" />}>
+              <OnboardingPage />
+            </Suspense>
+          }
+        />
 
         <Route element={<AppLayout />}>
           <Route index element={<DashboardPage />} />

@@ -49,7 +49,8 @@ FastAPI service layer ──▶ AIProvider (app/services/ai)
    - **HS256** using `SUPABASE_JWT_SECRET` (legacy Supabase projects), or
    - **RS256 / ES256** using the project JWKS at
      `<SUPABASE_URL>/auth/v1/.well-known/jwks.json` (new projects).
-   Signature, expiry, and `aud` (`authenticated`) are all checked.
+   Signature, expiry, `aud` (`authenticated`) and (when configured or derived from
+   `SUPABASE_URL`) `iss` are all checked.
 4. `get_current_user` turns verified claims into an `AuthenticatedUser(id, email, role)`.
 5. `get_current_profile` loads the student's `profiles` row, provisioning it on first
    authenticated request (`ON CONFLICT DO NOTHING` semantics). This makes the system work
@@ -67,12 +68,14 @@ Defence in depth: the Supabase SQL migrations also enable RLS on `profiles`,
 another student's rows or files. The backend connects with a database role that bypasses
 RLS by design; application-level scoping is therefore mandatory and is covered by tests.
 RLS policies scope every row to its owner through `profiles.user_id = auth.uid()`:
-assessments and study plans are owner-scoped, while attempts, answers, XP ledger
-entries, verified activity and earned achievements are readable by their owner only
-(written by the backend); the achievement catalogue is read-only for authenticated
-users.
-Storage objects are only accessed server-side with the service-role key; storage paths and
-signed URLs are never returned to the browser.
+authenticated clients have owner-scoped **read-only** access on every Phase 1–5 table
+(profiles/interests, assistant conversations/messages, documents and study material,
+saved resources/history, assessments/attempts/XP/activities/achievements/study plans);
+the achievement catalogue is read-only for authenticated users, and direct client writes
+are denied because every mutation happens through the backend service. The new-user
+trigger runs as a security-definer function so profile provisioning does not require a
+client insert policy. Storage objects are only accessed server-side with the service-role
+key; storage paths and signed URLs are never returned to the browser.
 
 For assistant and document resources the service resolves rows by `(id, profile_id)` (or
 joins through the owning document/profile) in one query. A missing resource and another
@@ -916,7 +919,9 @@ State ownership:
 
 Migration `0002_assistant` creates both tables, constraints, and indexes for PostgreSQL /
 SQLite; `backend/supabase/migrations/0002_assistant_rls.sql` enables RLS so students can
-only access rows whose conversation belongs to their own `profiles.user_id = auth.uid()`.
+read only rows whose conversation belongs to their own `profiles.user_id = auth.uid()`;
+direct client writes to `conversations`/`messages` are denied (the backend is the only
+writer).
 
 ## Data model (Phase 2.3 — Study documents and study material)
 
@@ -1004,9 +1009,13 @@ arrays of verified citation/source metadata, nullable), then creates:
 | created_at / updated_at | timestamptz | |
 
 `backend/supabase/migrations/0003_documents_rls.sql` enables RLS on all five tables with
-owner-scoped policies through `profiles.user_id = auth.uid()` and creates the private
-`study-materials` bucket plus owner-folder Storage policies (defence in depth; the
-backend's service-role key bypasses RLS and all API queries are profile-scoped).
+owner-scoped **read-only** policies through `profiles.user_id = auth.uid()` and creates
+the private `study-materials` bucket. Storage objects are readable only in the owner's
+`<auth.uid()>/...` folder; direct client upload/delete is denied. The backend's
+service-role key bypasses RLS, all API queries are profile-scoped, and processing
+re-verifies stored paths against the owner/document id (defence in depth). If
+`SUPABASE_STORAGE_BUCKET` differs from `study-materials`, update the bucket literal in the
+SQL file.
 
 ## Data model (Phase 3.1 — Saved resources and history)
 
@@ -1074,8 +1083,9 @@ Indexes: `ix_resource_history_profile_created` (`profile_id`, `created_at`),
 `ix_resource_history_profile_type` (`profile_id`, `resource_type`), and
 `ix_resource_history_profile_resource` (`profile_id`, `provider`, `provider_id`).
 `backend/supabase/migrations/0004_resources_rls.sql` enables RLS on all three tables with
-`for all to authenticated` policies checking that the row's `profile_id` belongs to
-`profiles.user_id = auth.uid()` (both `using` and `with check`).
+owner-scoped **read-only** `for select to authenticated` policies checking that the row's
+`profile_id` belongs to `profiles.user_id = auth.uid()`. Direct client writes are denied;
+saving and history recording happen only through the backend.
 
 ## Data model (Phases 4–5 — Assessments, gamification and study plans)
 
@@ -1097,12 +1107,13 @@ owner-scoped tables. All student-owned tables link to `profiles.id` with
 | `study_plan_items` | `plan_id`, `position`, `title`, `reason`, optional `topic`, `activity_type` (`assessment`/`review`/`resource`), `priority` (`high`/`medium`/`low`), `target_type`/`target_id`, `completion_rule` (`assessment_completed_on_topic`/`assessment_completed_any`/`none`), `completed_at`, `completion_reference_id`; unique `(plan_id, position)`. The API derives `completed`, `can_mark_complete` and `target_label` from these real fields. |
 
 `backend/supabase/migrations/0005_assessments_gamification_rls.sql` enables RLS on all
-ten tables. Assessments, study plans and study-plan items are owner-scoped (`for all`
-through `profiles.user_id = auth.uid()`); questions, attempts, answers, XP transactions,
-learning activities and earned achievements are readable only by their owner and written
-by the backend; `achievement_definitions` is readable by any authenticated user and not
-client-writable. The backend bypasses RLS by design and enforces the same scoping in
-application queries, covered by tests.
+ten tables. Every student-owned table is **read-only** for authenticated owners
+(`for select` through `profiles.user_id = auth.uid()`); direct client writes to
+assessments, questions, attempts, answers, XP transactions, learning activities, earned
+achievements, study plans and study-plan items are denied. `achievement_definitions` is
+readable by any authenticated user and not client-writable. The backend bypasses RLS by
+design and enforces the same scoping in application queries, covered by tests. Older
+owner-write policy names are dropped by the re-runnable SQL script.
 
 ## Error handling
 
@@ -1138,6 +1149,19 @@ affected action rather than returning placeholder content.
 
 ## Known limitations (Phase 1 + 2.1–3.3)
 
+- Route-level code splitting and vendor chunking are implemented (Phase 6); the main
+  bundle is ~144 kB and the former >500 kB chunk warning is gone. Hosting recommendations,
+  environment variables and rollback steps are in `docs/DEPLOYMENT.md`; the production
+  checklist and remaining external verifications are in `docs/PRODUCTION_READINESS.md`.
+- The frontend UI remains **English-only**; `en`/`ta` affects AI-generated content only.
+- Phase 6 added JWT issuer validation (`SUPABASE_JWT_ISSUER` or derived from
+  `SUPABASE_URL`), credentials-free CORS, an absolute request-body cap with safe `413`
+  responses (including chunked bodies), production API-docs hiding
+  (`PUBLIC_API_DOCS=false`), stale-bucket pruning in the rate limiter, storage-path
+  re-verification in document processing, and read-only client RLS on all Phase 1–5
+  tables.
+  These were verified by local tests/review only; live Supabase/PostgreSQL, RLS,
+  Gemini/provider and browser E2E checks remain pending credentials and a browser run.
 - The rate limiter is per-process and in-memory; production needs Redis or an edge limiter.
 - The SQLite fallback used for local development and tests has no RLS and does not enforce
   foreign keys by default (the assistant service therefore deletes child messages

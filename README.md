@@ -7,8 +7,11 @@ their own PDF/PPT material, discover real books and educational videos, take wee
 assessments, and receive explainable recommendations based on their own recorded activity.
 
 > **Status: Phase 1 (Foundation), Phase 2.1–2.3 (AI Assistant and study materials),
-> Phase 3.1–3.3 (resource discovery + activity-aware personalization) and Phases 4–5
-> (assessments, gamification, personalized learning intelligence and hardening) complete.**
+> Phase 3.1–3.3 (resource discovery + activity-aware personalization), Phases 4–5
+> (assessments, gamification, personalized learning intelligence and hardening) and
+> Phase 6 (repository-wide integration, security, accessibility and deployment-readiness
+> review) are complete in code and local tests. Live external verification remains
+> pending credentials (see [Phase 6](#phase-6--integration-security-and-deployment-readiness)).**
 > Phase 2.1 added the AI provider layer (Google Gemini through the official `google-genai`
 > SDK); Phase 2.2 added the AI Assistant with saved conversations and English/Tamil replies;
 > Phase 2.3 added private study-document upload, text extraction, chunking, Gemini
@@ -95,21 +98,28 @@ work; all video endpoints and `all`/`videos` recommendations return an honest `5
    `0003_documents`, `0004_resources` and `0005_assessments_gamification` create all
    Phase 1–5 tables, constraints, indexes and the pgvector embedding column).
 8. In the Supabase SQL editor, run the files in `backend/supabase/migrations/` in order:
-   - `0001_profiles_rls.sql` — RLS policies for `profiles` / `student_interests` and the
-     trigger that provisions a profile for each new auth user;
-   - `0002_assistant_rls.sql` — RLS policies for `conversations` / `messages`;
-   - `0003_documents_rls.sql` — RLS policies for `documents`, `document_chunks`,
-     `document_summaries`, `flashcards`, and `practice_questions`, plus private Storage
-     policies for the `study-materials` bucket (defence in depth; the FastAPI app already
-     scopes every query by the verified user id). If you chose a different bucket name,
-     update the bucket id in this SQL file to match;
-   - `0004_resources_rls.sql` — RLS policies for `saved_books`, `saved_videos` and
-     `resource_history` (owner-scoped through `profiles.user_id = auth.uid()`);
-   - `0005_assessments_gamification_rls.sql` — RLS policies for `assessments`,
-     `assessment_questions`, `assessment_attempts`, `attempt_answers`,
+   - `0001_profiles_rls.sql` — owner-scoped read-only RLS policies for `profiles` /
+     `student_interests` and the trigger that provisions a profile for each new auth
+     user;
+   - `0002_assistant_rls.sql` — read-only owner-scoped RLS policies for
+     `conversations` / `messages` (backend is the only writer);
+   - `0003_documents_rls.sql` — owner-scoped read-only RLS policies for `documents`,
+     `document_chunks`, `document_summaries`, `flashcards`, and `practice_questions`,
+     plus private Storage policies for the `study-materials` bucket (defence in depth;
+     the FastAPI app is the only writer and scopes every query by the verified user id).
+     If you chose a different bucket name, update the bucket id in this SQL file to
+     match;
+   - `0004_resources_rls.sql` — owner-scoped read-only RLS policies for `saved_books`,
+     `saved_videos` and `resource_history` (scoped through
+     `profiles.user_id = auth.uid()`);
+   - `0005_assessments_gamification_rls.sql` — owner-scoped read-only RLS policies for
+     `assessments`, `assessment_questions`, `assessment_attempts`, `attempt_answers`,
      `achievement_definitions`, `student_achievements`, `xp_transactions`,
-     `learning_activities`, `study_plans` and `study_plan_items` (students read/write only
-     their own rows; the achievement catalogue is read-only for authenticated users).
+     `learning_activities`, `study_plans` and `study_plan_items` (clients can read only
+     their own rows; direct client writes are denied because grading, rewards and plan
+     verification happen server-side; the achievement catalogue is read-only for
+     authenticated users). `0001`–`0005` include `drop policy if exists` statements so
+     re-running them upgrades older owner-write policies.
 9. Authentication → Providers → Email: enable it. Authentication → URL Configuration: add
    `http://localhost:5173/reset-password` as a redirect URL.
 
@@ -620,6 +630,50 @@ Domain errors include `404 assessment_not_found` / `attempt_not_found` /
 
 ---
 
+## Phase 6 — Integration, security and deployment readiness
+
+Phase 6 reviewed the Phase 1–5 product end to end without rebuilding features. Summary
+and honest boundaries:
+
+- **Backend/API integration**: route inventory (~105 OpenAPI paths), auth/profile,
+  assistant, documents/RAG, resources, assessments, gamification, personalization and
+  frontend typed API client were cross-checked; error envelopes and user scoping align.
+- **Security hardening added**:
+  - JWT `iss` is verified when `SUPABASE_JWT_ISSUER` is set or derived from
+    `SUPABASE_URL` (`/auth/v1`), alongside signature, expiry and audience checks.
+  - CORS disables browser credentials (`allow_credentials=False`; Bearer auth only).
+  - Absolute request-body size cap (including chunked bodies) returns safe `413`.
+  - Production disables `/docs` and `/openapi.json` unless `PUBLIC_API_DOCS=true`.
+  - In-process rate-limiter buckets are pruned so memory stays bounded.
+  - Document processing re-verifies that a stored object path belongs to the document
+    owner and id before download, rejecting tampered paths.
+  - RLS SQL `0001`–`0005` makes all Phase 1–5 tables read-only for authenticated client
+    keys (backend-only writes), preserving private owner-folder Storage reads.
+- **Performance**: protected routes are lazy-loaded with `React.lazy`/`Suspense` and
+  Vite vendor chunking splits React, Supabase, React Query, router, icons and Framer
+  Motion. The main JS chunk dropped from ~983 kB to ~144 kB (largest vendor chunk
+  ~233 kB) and the >500 kB build warning is gone.
+- **Accessibility**: added a shared focus-trap hook for mobile navigation, the assistant
+  conversation drawer, assessment submit confirmation and document delete confirmation;
+  Framer Motion respects `useReducedMotion`.
+- **Localization**: the UI remains **English-only**; `en`/`ta` selects AI-generated
+  content language only. A post-release i18n approach is documented in
+  `docs/PRODUCTION_READINESS.md`.
+- **Verification boundaries**: local backend tests (**661 passed**), `pip check`,
+  SQLite Alembic `upgrade head`/`check`/`downgrade base`, frontend typecheck, Vitest
+  (**151 passed / 21 files**) and production build pass. No live Supabase/PostgreSQL,
+  RLS two-user execution, live Gemini grading-quality evaluation, live provider calls,
+  real-browser authenticated E2E or hosting deployment was performed because no
+  credentials/environment are configured here; those checks remain open in
+  `docs/PRODUCTION_READINESS.md`.
+
+Release recommendation: **Development complete — external verification pending**. See
+[`docs/PHASE6_RELEASE_SUMMARY.md`](docs/PHASE6_RELEASE_SUMMARY.md),
+[`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) and
+[`docs/PRODUCTION_READINESS.md`](docs/PRODUCTION_READINESS.md).
+
+---
+
 ## Local development
 
 ### Backend
@@ -636,7 +690,8 @@ uvicorn app.main:app --reload --port 8000
 
 - API root: <http://localhost:8000>
 - Health check: <http://localhost:8000/health>
-- OpenAPI docs: <http://localhost:8000/docs>
+- OpenAPI docs: <http://localhost:8000/docs> (available in development; disabled by
+  default when `ENVIRONMENT=production` unless `PUBLIC_API_DOCS=true`)
 
 If `DATABASE_URL` is not set the backend falls back to a local SQLite file
 (`backend/brainbridge_dev.db`) so you can run and test the API before Supabase exists. This
@@ -683,3 +738,11 @@ key are public by design.
 - [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md) — phased delivery plan
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — system design, auth flow, data model
 - [`docs/BUILD_STATUS.md`](docs/BUILD_STATUS.md) — current state, commands run, known gaps
+- [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) — Vercel/Netlify frontend, Render/Railway-style
+  backend, Supabase setup and rollback
+- [`docs/PRODUCTION_READINESS.md`](docs/PRODUCTION_READINESS.md) — checklist, localization
+  scope/plan and external verification commands
+- [`docs/PHASE6_RELEASE_SUMMARY.md`](docs/PHASE6_RELEASE_SUMMARY.md) — Phase 6 changes,
+  verification and release recommendation
+- `render.yaml`, `frontend/vercel.json`, `frontend/netlify.toml` — preview deployment
+  configs (no deployment performed)
