@@ -1160,8 +1160,10 @@ affected action rather than returning placeholder content.
   (`PUBLIC_API_DOCS=false`), stale-bucket pruning in the rate limiter, storage-path
   re-verification in document processing, and read-only client RLS on all Phase 1–5
   tables.
-  These were verified by local tests/review only; live Supabase/PostgreSQL, RLS,
-  Gemini/provider and browser E2E checks remain pending credentials and a browser run.
+  These were verified by local tests/review. Live Gemini, YouTube/Open Library and
+  Google Books → Open Library fallback calls were also verified with local credentials;
+  live Supabase/PostgreSQL, RLS/Storage execution and browser E2E checks remain pending
+  `DATABASE_URL`, Storage credentials and a browser run.
 - The rate limiter is per-process and in-memory; production needs Redis or an edge limiter.
 - The SQLite fallback used for local development and tests has no RLS and does not enforce
   foreign keys by default (the assistant service therefore deletes child messages
@@ -1170,10 +1172,12 @@ affected action rather than returning placeholder content.
 - Dashboard metrics are limited to values that can be honestly derived from the profile
   rows (profile completeness, membership age, interest count). No learning metrics are
   shown because no learning data exists yet.
-- The AI provider layer was verified with injected fake SDK clients / fake providers in
-  tests, not against a live Gemini key (no key is present in this workspace). Structured
-  output validation is done in BrainBridge after generation; the SDK's own schema
-  enforcement is a secondary guard.
+- The AI provider layer was verified both with injected fake SDK clients in tests and
+  live with `gemini-3.5-flash-lite` + `gemini-embedding-001` (`gemini-2.5-flash` was
+  unavailable to the configured key). For Gemini structured output,
+  provider-incompatible JSON-schema constraints are stripped by
+  `gemini_response_schema()` before sending; strict local Pydantic validation remains
+  authoritative and the SDK's own schema enforcement is a secondary guard.
 - Assistant replies are non-streaming: the HTTP request completes only when the full reply
   is ready (bounded by `AI_TIMEOUT_SECONDS`, default 30 s). Conversation history sent to
   the provider is bounded to 20 messages / 24,000 characters; older messages remain
@@ -1191,40 +1195,48 @@ affected action rather than returning placeholder content.
   Changing it later requires a new migration altering `document_chunks.embedding` and
   re-processing existing documents. The pgvector approximate-nearest-neighbour index is
   optional and not created by default (the SQL file contains a commented example).
-- Live Gemini calls, Supabase Storage calls, and PostgreSQL/pgvector execution (including
-  RLS SQL and the PostgreSQL migration path) were not verified in this workspace because
-  no credentials or PostgreSQL instance are present; tests use fakes and compiled-SQL
-  checks, and the migration chain was checked on SQLite only.
+- Live Gemini calls were verified as described above. Live Supabase Storage calls and
+  PostgreSQL/pgvector execution (including RLS SQL and the PostgreSQL migration path)
+  were **not** executed in this workspace because `DATABASE_URL` and
+  `SUPABASE_SERVICE_ROLE_KEY` are absent and no live Storage bucket is confirmed; tests
+  use fakes, PostgreSQL DDL was validated offline via `alembic upgrade head --sql`, and
+  the migration chain was checked on SQLite only.
 - Summaries/flashcards/practice generation call Gemini non-streaming and are bounded by
   configured segment limits; very large documents may fail with
   `document_too_large_for_summary` rather than being silently truncated.
 - **Resource pages are English-only** because no frontend i18n framework exists; the
   Assistant and study-material generation still support English/Tamil replies.
-- Book/video providers and the frontend API client were verified only with mocked
-  HTTP transports (`httpx.MockTransport`) and mocked API modules; no live
-  `GOOGLE_BOOKS_API_KEY` / `YOUTUBE_API_KEY` calls, real provider schemas, live quotas,
-  or real browser/device responsive/screen-reader passes were exercised in this
-  workspace. Open Library search pagination is approximated from `offset`/`limit` to
-  page/limit parameters and sliced locally; provider ordering/duplicates beyond the
-  requested slice are not guaranteed.
+- Live YouTube Data API v3 and Open Library calls (plus the Google Books → Open Library
+  fallback) were verified with real backend credentials; direct Google Books remains
+  upstream-blocked by a 403 permission failure with the configured key and 429 quota
+  exhaustion without it. Provider tests additionally use mocked HTTP transports
+  (`httpx.MockTransport`); frontend tests mock the typed API client. Live Google Books
+  success and real browser/device responsive/screen-reader passes remain unverified. Open
+  Library search pagination is approximated from `offset`/`limit` to page/limit parameters
+  and sliced locally; provider ordering/duplicates beyond the requested slice are not
+  guaranteed.
 - Recommendations remain transparent keyword/activity rules: profile interests/
   programme, saved resources, distinct search queries and viewed resources are ranked by
   literal metadata matches with bounded weights, caps, recurring-topic bonus, viewed
   penalty and diversity penalty. They do **not** use semantic embeddings or collaborative
   signals; a request searches at most 3 distinct queries (profile queries take
-  precedence), repeated requests hit the provider every time (no response cache/retry/
-  backoff), and re-fetching viewed-resource metadata for personalization adds provider
-  calls. A provider failure there silently drops that activity signal rather than failing
-  the recommendation request.
+  precedence). Repeated identical provider GET requests are served from the shared
+  bounded TTL response cache (5-minute TTL), transient GET failures are retried with
+  bounded backoff, and quota responses start a per-provider/credential cooldown; errors
+  are never cached. Re-fetching viewed-resource metadata for personalization may still
+  issue an uncached provider call. A provider failure there silently drops that activity
+  signal rather than failing the recommendation request.
 - History entries only store resource id/provider/action/query; Resource History cannot
   display a title or link without a valid provider id and does not fabricate metadata.
   Titles for viewed history entries are only shown by opening the real details dialog
   (which fetches the provider and records a new `viewed` event).
 - YouTube Data API quota costs are significant: each video search/enrichment costs roughly
   101 quota units, and an `all` recommendations request can consume several hundred units.
-  Quota exhaustion is surfaced honestly as `429 resource_provider_rate_limited`; no
-  automatic quota caching or cross-request deduplication exists yet.
-- The `0004_resources` migration and `0004_resources_rls.sql` were checked on SQLite and by
-  review only; execution against a real PostgreSQL/Supabase project, RLS policy enforcement,
-  real Supabase session-expiry behaviour and live provider integration remain unverified
-  pending credentials.
+  Quota exhaustion is surfaced honestly as `429 resource_provider_rate_limited` and
+  triggers the shared per-provider/credential cooldown, with successful responses served
+  from the bounded TTL cache; each process has its own in-memory cache/cooldown state.
+- The `0004_resources` migration and `0004_resources_rls.sql` were checked on SQLite,
+  offline PostgreSQL DDL generation and static review only; execution against a real
+  PostgreSQL/Supabase project, RLS policy enforcement and real Supabase session-expiry
+  behaviour remain unverified pending `DATABASE_URL` / real user sessions. Live Gemini,
+  YouTube and Open Library/fallback provider integration has been verified.

@@ -188,6 +188,12 @@ export function BooksPage() {
               Source: {providerName}
               {attribution ? ` · ${attribution}` : ''}
             </p>
+            {lastPage?.fallback_from && (
+              <p className="text-xs text-muted" role="status">
+                {bookProviderLabel(lastPage.fallback_from)} was unavailable, so these
+                results come from {providerName}.
+              </p>
+            )}
           </div>
 
           {searchQuery.isLoading ? (

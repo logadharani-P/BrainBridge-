@@ -1,6 +1,6 @@
 # BrainBridge Production-Readiness Checklist
 
-Status: **Development complete — external verification pending**
+Status: **Production configuration prepared — deployment, Supabase PostgreSQL/RLS/Storage and browser E2E pending**
 
 Last reviewed: 2026-12-22
 
@@ -39,9 +39,16 @@ testing and remains unverified.
 - [x] Production hides `/docs` and `/openapi.json` unless `PUBLIC_API_DOCS=true`.
 - [x] Backend/frontend API contract reviewed: endpoints, methods, query params and
   response types align across phases.
-- [ ] Live auth/session-expiry flow against Supabase Auth.
+- [ ] Live auth/session-expiry flow against Supabase Auth (requires a real user session).
 - [ ] Live Supabase Storage upload/download/delete and private-bucket enforcement.
-- [ ] Live YouTube and Google Books/Open Library quotas and real provider schemas.
+- [x] Supabase auth endpoints reachable: JWKS (EC key) HTTP 200 and auth settings HTTP 200
+  with the frontend publishable key; frontend/backend Supabase project hosts match.
+- [x] Live YouTube Data API v3 (search, details, save, recommendations) and Open Library
+  (search, details, saved, recommendations) verified with real credentials and shared
+  cache/retry/cooldown policy.
+- [x] Open Library fallback verified live for Google Books search/save/recommendations with
+  honest `fallback_from`/`fallback_reason` metadata; direct Google Books remains blocked
+  upstream (403 permission failure with key, 429 quota exhaustion without key).
 
 ## 3. Database and Row Level Security
 
@@ -54,6 +61,9 @@ testing and remains unverified.
 - [x] Storage policy SQL keeps `study-materials` private and owner-folder read-only, with
   the bucket-name caveat documented.
 - [x] SQL migrations include `drop policy if exists` for upgraded projects.
+- [x] Offline PostgreSQL DDL generation from `alembic upgrade head --sql` produced all 22
+  application tables, 28 indexes, `vector(768)`, JSON columns and `CREATE EXTENSION vector`
+  with no SQLite artifacts (execution against Supabase still required).
 - [ ] `alembic upgrade head` and `alembic check` on a real PostgreSQL/Supabase database
   (including `vector(768)` extension and constraints/indexes).
 - [ ] Separate test database `upgrade -> downgrade -> upgrade` and rollback exercise.
@@ -70,8 +80,10 @@ testing and remains unverified.
 - [x] Mocked tests cover assistant, structured generation, document grounding,
   summaries, assessment generation, short-answer grading, mistake explanations and
   provider failure/validation paths.
-- [ ] Live Gemini evaluation: assistant, structured outputs, grounded document answers,
-  summaries, assessment generation and short-answer grading.
+- [x] Live Gemini evaluation using `gemini-3.5-flash-lite` + `gemini-embedding-001`:
+  assistant, structured outputs, grounded document answers with citations, summaries,
+  flashcards, practice generation/submission, assessment generation/submission/grading
+  and mistake explanations.
 - [ ] Controlled grading-quality sample (correct, incorrect, alternative wording,
   partial, ambiguous, empty, review-needed) reviewed by a human for consistency and
   threshold behaviour.
@@ -118,6 +130,9 @@ testing and remains unverified.
 - [x] `docs/DEPLOYMENT.md` documents Supabase setup, migrations, Vercel/Netlify frontend,
   Render/Railway-style backend, post-deploy checks and rollback.
 - [x] Escalation path documented for multi-instance rate limiting and background work.
+- [x] `render.yaml`, backend default and `.env.example` aligned to tested
+  `GEMINI_MODEL=gemini-3.5-flash-lite`; `frontend/vercel.json` provides SPA rewrites and
+  security headers.
 - [ ] Actual provider deployment, custom domains/TLS, environment variables and
   post-deploy smoke checks.
 - [ ] Backup/restore drill and alerting/log retention configuration.

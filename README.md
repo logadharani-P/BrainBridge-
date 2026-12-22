@@ -6,12 +6,13 @@ BrainBridge is a learning platform for engineering students. Students ask questi
 their own PDF/PPT material, discover real books and educational videos, take weekly
 assessments, and receive explainable recommendations based on their own recorded activity.
 
-> **Status: Phase 1 (Foundation), Phase 2.1–2.3 (AI Assistant and study materials),
-> Phase 3.1–3.3 (resource discovery + activity-aware personalization), Phases 4–5
-> (assessments, gamification, personalized learning intelligence and hardening) and
-> Phase 6 (repository-wide integration, security, accessibility and deployment-readiness
-> review) are complete in code and local tests. Live external verification remains
-> pending credentials (see [Phase 6](#phase-6--integration-security-and-deployment-readiness)).**
+> **Status: Phases 1–6 are complete in code and local tests. Live verification has
+> succeeded for Gemini (`gemini-3.5-flash-lite`), YouTube Data API v3, Open Library,
+> Open Library fallback and Supabase auth/JWKS reachability. Direct Google Books access
+> is currently blocked upstream (403/429) and uses the verified Open Library fallback.
+> Supabase PostgreSQL/RLS/Storage execution, real-browser authenticated E2E and hosting
+> deployment remain pending credentials/approval (see
+> [Phase 6](#phase-6--integration-security-and-deployment-readiness)).**
 > Phase 2.1 added the AI provider layer (Google Gemini through the official `google-genai`
 > SDK); Phase 2.2 added the AI Assistant with saved conversations and English/Tamil replies;
 > Phase 2.3 added private study-document upload, text extraction, chunking, Gemini
@@ -57,17 +58,18 @@ BrainBridge/
 
 ## What you need to configure
 
-BrainBridge integrates with these external services. **Supabase, Gemini, Google Books
-(optionally keyed) and YouTube Data API v3 are required for the full product**; Open
-Library needs no key, and every integration has an honest "configuration required" state
-in the UI/API when missing.
+BrainBridge integrates with these external services. **Supabase, Gemini and YouTube
+Data API v3 are required for the full product**; Google Books is optional because
+unavailable Google Books requests fall back to Open Library, and Open Library needs no
+key. Every integration has an honest "configuration required" state in the UI/API when
+missing.
 
 | Service | Purpose | Required for |
 |---|---|---|
 | **Supabase** | PostgreSQL, Auth, private Storage | Sign-in, all persisted data |
 | **Google Gemini** | AI assistant, summaries, assessments, embeddings | Phase 2+ |
-| **Google Books API** | Book discovery (primary provider) | Books (`GOOGLE_BOOKS_API_KEY` optional; unauthenticated requests work at a lower quota) |
-| **Open Library API** | Alternative book discovery provider | Books (no key required) |
+| **Google Books API** | Book discovery (primary provider; automatic Open Library fallback when unavailable) | Books (`GOOGLE_BOOKS_API_KEY` optional; unauthenticated requests work at a lower quota) |
+| **Open Library API** | Alternative and fallback book discovery provider | Books (no key required) |
 | **YouTube Data API v3** | Educational video discovery | Videos (`YOUTUBE_API_KEY` required; video endpoints return `503 youtube_not_configured` without it) |
 
 Phase 1 runs with **Supabase only**. Without Supabase credentials the app starts and shows a
@@ -135,7 +137,7 @@ backend.
    ```dotenv
    AI_PROVIDER=gemini
    GEMINI_API_KEY=<your-api-key>
-   GEMINI_MODEL=gemini-2.5-flash
+   GEMINI_MODEL=gemini-3.5-flash-lite
    AI_TIMEOUT_SECONDS=30
 
    # Phase 2.3 embeddings + retrieval
@@ -276,11 +278,13 @@ conversation's current selection, `[]` clears it). Summaries, flashcards and pra
 generation are cached/saved per document and student, and AI-backed endpoints are rate
 limited per student.
 
-> **Verification note:** live Gemini calls, live Supabase Storage calls, and pgvector SQL on
-> a real PostgreSQL/Supabase database were **not** exercised in this workspace because no
-> API key, Supabase project, or PostgreSQL instance is configured. Backend tests use fake
-> AI/embedding/storage providers and record generated SQL; the migration chain was checked
-> on SQLite only. SQLite does not validate pgvector behaviour.
+> **Verification note:** live Gemini calls (assistant, structured study material,
+> grounded Q&A, assessments and grading) and live YouTube/Open Library calls were
+> exercised with local backend credentials using a temporary in-memory database.
+> Live Supabase Storage calls and pgvector SQL on a real PostgreSQL/Supabase database
+> have **not** yet been executed; PostgreSQL DDL was validated offline. Backend tests
+> still use fake AI/embedding/storage providers and SQLite, which does not validate
+> pgvector or RLS behaviour.
 
 ### 3. Books and videos — discovery, workspace and personalization (Phases 3.1–3.3)
 
@@ -295,9 +299,17 @@ recommendation ranking and explanations using real saved/viewed/searched signals
   unauthenticated quota. To use your own project quota, enable *Google Books API* in Google
   Cloud Console, create an API key and set `GOOGLE_BOOKS_API_KEY` in `backend/.env`.
   Book endpoints work without this key.
-- **Open Library** (alternative book provider): no key or setup required. Pass
+- **Open Library** (alternative/fallback book provider): no key or setup required. Pass
   `provider=open_library` to book search/detail (and `book_provider=open_library` to
-  recommendations).
+  recommendations). If a Google Books request fails, BrainBridge retries/falls back to
+  Open Library and returns explicit `fallback_from` / `fallback_reason` metadata plus
+  Open Library attribution in the API and UI; if the fallback is empty or also fails, the
+  original Google Books error propagates honestly.
+- **Provider resilience**: successful provider JSON is cached briefly (5-minute TTL,
+  bounded 256-entry cache), transient GET failures are retried a bounded number of times
+  with exponential backoff, and quota/rate-limit responses start a per-provider/credential
+  cooldown instead of being hammered. Quota responses are never retried; errors are never
+  cached or replaced with fabricated data.
 - **YouTube Data API v3**: enable *YouTube Data API v3* in Google Cloud Console, create an
   API key and set `YOUTUBE_API_KEY` in `backend/.env`. Only the official API is used (no
   scraping). Without the key, video endpoints and `all`/`videos` recommendations return
@@ -424,14 +436,17 @@ Routes are inside the authenticated app shell (sidebar/topbar/mobile navigation 
   The Dashboard "Recommended resources" card links to these pages instead of claiming
   recommendations depend on assessments.
 
-> **Verification note (Phases 3.1–3.3):** no live `YOUTUBE_API_KEY`, `GOOGLE_BOOKS_API_KEY`
-> or Supabase/PostgreSQL credentials are present in this workspace, so no live provider
-> calls or PostgreSQL/RLS execution were made. Backend provider tests inject mocked HTTP
-> transports into the real providers (`httpx.MockTransport`); frontend tests mock the typed
-> API client to verify UI states, persistence calls and interactions (75 tests, 13 files);
-> live quotas, real provider payloads, PostgreSQL execution of `0004_resources` /
-> `0004_resources_rls.sql` and real Supabase auth/session expiry remain unverified pending
-> credentials (the migration chain was checked on SQLite only).
+> **Verification note (Phases 3.1–3.3; updated 2026-12-22):** live YouTube Data API v3,
+> Open Library and Google Books → Open Library fallback calls were verified with real
+> backend credentials using a disposable in-memory SQLite database and real providers
+> (search, detail, save, saved list, history and recommendations, including
+> `fallback_from=google_books` / `fallback_reason=authentication_failed`). Direct Google
+> Books remains upstream-blocked: the configured key returns 403 permission denied and
+> unauthenticated requests return 429 daily quota exhausted. Backend provider tests also
+> inject mocked HTTP transports (`httpx.MockTransport`); PostgreSQL execution of
+> `0004_resources` / `0004_resources_rls.sql`, live Supabase Storage/RLS and real-browser
+> authenticated E2E remain unverified pending `DATABASE_URL` and deployment. The SQLite
+> migration chain was validated offline for PostgreSQL DDL.
 
 ### 4. Assessments, gamification and personalized learning (Phases 4–5)
 
@@ -617,16 +632,18 @@ Domain errors include `404 assessment_not_found` / `attempt_not_found` /
   itself; it renders server-returned values and hides accuracy visualisations when the
   graded evidence is insufficient.
 
-> **Verification note (Phases 4–5):** no live `GEMINI_API_KEY`, Supabase project or
-> PostgreSQL instance is present in this workspace. Backend tests inject mocked AI
-> providers and cover generation validation, grading, idempotent submission, rewards,
-> streaks/timezones, achievements, insights, study plans, ownership and rollback (full
-> backend suite: **654 passed**). Frontend tests mock the typed API client and cover all
-> new pages, interactions, errors and routes (**151 tests / 21 files**). The migration
-> chain through `0005_assessments_gamification` was exercised on SQLite only, and RLS SQL
-> was reviewed but not run against a real Supabase project; live Gemini generation,
-> semantic short-answer grading, explanations, Supabase/PostgreSQL RLS and real-device
-> accessibility remain unverified pending credentials.
+> **Verification note (Phases 4–5; updated 2026-12-22):** live Gemini
+> (`gemini-3.5-flash-lite` + `gemini-embedding-001`) was exercised with local backend
+> credentials using a disposable in-memory SQLite database: assistant, structured
+> outputs, grounded document Q&A with citations, summaries, flashcards, practice
+> generation/submission, assessment generation/start/submission (auto + AI grading) and
+> mistake explanations. Backend tests inject mocked AI providers and cover generation
+> validation, grading, idempotent submission, rewards, streaks/timezones, achievements,
+> insights, study plans, ownership and rollback (full backend suite: **672 passed**).
+> Frontend tests mock the typed API client and cover all pages, interactions, errors and
+> routes (**151 tests / 21 files**). PostgreSQL execution of migration `0005` and RLS SQL,
+> a human-reviewed grading-quality sample and real-browser accessibility remain open in
+> `docs/PRODUCTION_READINESS.md`.
 
 ---
 
@@ -659,15 +676,18 @@ and honest boundaries:
 - **Localization**: the UI remains **English-only**; `en`/`ta` selects AI-generated
   content language only. A post-release i18n approach is documented in
   `docs/PRODUCTION_READINESS.md`.
-- **Verification boundaries**: local backend tests (**661 passed**), `pip check`,
-  SQLite Alembic `upgrade head`/`check`/`downgrade base`, frontend typecheck, Vitest
-  (**151 passed / 21 files**) and production build pass. No live Supabase/PostgreSQL,
-  RLS two-user execution, live Gemini grading-quality evaluation, live provider calls,
-  real-browser authenticated E2E or hosting deployment was performed because no
-  credentials/environment are configured here; those checks remain open in
-  `docs/PRODUCTION_READINESS.md`.
+- **Verification boundaries**: local backend tests (**672 passed**), `pip check`, offline
+  PostgreSQL Alembic DDL generation, SQLite Alembic `upgrade`/`check`/`downgrade`,
+  frontend typecheck, Vitest (**151 passed / 21 files**) and production build pass. Live
+  Gemini (`gemini-3.5-flash-lite`), YouTube Data API v3, Open Library and Open Library
+  fallback were verified with real credentials; direct Google Books remains blocked
+  upstream (403 permission failure with the configured key and 429 quota exhaustion
+  without it). Supabase auth configuration/JWKS reachability was verified, but PostgreSQL
+  migration execution, two-user RLS/Storage checks, real-browser authenticated E2E and
+  hosting deployment remain open in `docs/PRODUCTION_READINESS.md`.
 
-Release recommendation: **Development complete — external verification pending**. See
+Release status: **Production configuration prepared — deployment, Supabase
+PostgreSQL/RLS/Storage and browser E2E pending**. See
 [`docs/PHASE6_RELEASE_SUMMARY.md`](docs/PHASE6_RELEASE_SUMMARY.md),
 [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) and
 [`docs/PRODUCTION_READINESS.md`](docs/PRODUCTION_READINESS.md).

@@ -15,10 +15,11 @@ from app.core.errors import ResourceProviderInvalidResponseError
 from app.schemas.resources import BookOut, BookSearchPage
 from app.services.resources.base import (
     BookProvider,
-    handle_http_status,
-    parse_json_object,
-    request_with_safe_errors,
+    build_cache_key,
+    build_cooldown_key,
+    request_json_with_policy,
 )
+from app.services.resources.resilience import ProviderHttpPolicy, get_shared_policy
 
 GOOGLE_BOOKS_BASE_URL = "https://www.googleapis.com/books/v1"
 MAX_RESULTS = 40
@@ -126,10 +127,12 @@ class GoogleBooksProvider(BookProvider):
         api_key: str = "",
         timeout_seconds: float = 15.0,
         client: httpx.Client | None = None,
+        policy: ProviderHttpPolicy | None = None,
     ) -> None:
         self._api_key = api_key.strip()
         self._timeout_seconds = timeout_seconds
         self._client = client
+        self._policy = policy or get_shared_policy()
 
     def _request(
         self, path: str, params: dict[str, Any], *, is_detail: bool = False
@@ -138,27 +141,25 @@ class GoogleBooksProvider(BookProvider):
         if self._api_key:
             request_params["key"] = self._api_key
         url = f"{GOOGLE_BOOKS_BASE_URL}{path}"
-        if self._client is not None:
-            response = request_with_safe_errors(
-                self._client,
-                "GET",
-                url,
-                display_name=self.display_name,
-                timeout_seconds=self._timeout_seconds,
-                params=request_params,
-            )
-        else:
-            with httpx.Client(timeout=self._timeout_seconds) as client:
-                response = request_with_safe_errors(
-                    client,
-                    "GET",
-                    url,
-                    display_name=self.display_name,
-                    timeout_seconds=self._timeout_seconds,
-                    params=request_params,
-                )
-        handle_http_status(response, display_name=self.display_name, is_detail=is_detail)
-        return parse_json_object(response, display_name=self.display_name)
+        return request_json_with_policy(
+            self._client,
+            url,
+            params=request_params,
+            display_name=self.display_name,
+            timeout_seconds=self._timeout_seconds,
+            policy=self._policy,
+            cache_key=build_cache_key(
+                provider=self.name,
+                credential=self._api_key,
+                path=path,
+                params=params,
+            ),
+            cooldown_key=build_cooldown_key(
+                provider=self.name,
+                credential=self._api_key,
+            ),
+            is_detail=is_detail,
+        )
 
     def search(self, query: str, *, limit: int, offset: int) -> BookSearchPage:
         bounded_limit = max(1, min(limit, MAX_RESULTS))

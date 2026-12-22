@@ -8,6 +8,7 @@ interests/programme and provider metadata; nothing is fabricated.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -25,6 +26,10 @@ from app.core.errors import (
     InvalidResourceProviderError,
     InvalidResourceQueryError,
     NotFoundError,
+    ResourceProviderAuthenticationError,
+    ResourceProviderRateLimitError,
+    ResourceProviderTimeoutError,
+    ResourceProviderUnavailableError,
     VideoProviderNotConfiguredError,
 )
 from app.models.profile import Profile, StudentInterest
@@ -57,6 +62,15 @@ from app.services.resources.factory import (
     create_google_books_provider,
     create_open_library_provider,
     create_youtube_provider,
+)
+
+logger = logging.getLogger("brainbridge.resources.service")
+
+_BOOK_FALLBACK_ERRORS = (
+    ResourceProviderAuthenticationError,
+    ResourceProviderRateLimitError,
+    ResourceProviderTimeoutError,
+    ResourceProviderUnavailableError,
 )
 
 MAX_BOOK_SEARCH_LIMIT = 40
@@ -477,6 +491,72 @@ class ResourceService:
             return create_google_books_provider(self.settings)
         return create_open_library_provider(self.settings)
 
+    @staticmethod
+    def _fallback_reason(exc: AppError) -> str:
+        if isinstance(exc, ResourceProviderRateLimitError):
+            return "quota_or_rate_limit"
+        if isinstance(exc, ResourceProviderAuthenticationError):
+            return "authentication_failed"
+        if isinstance(exc, ResourceProviderTimeoutError):
+            return "timeout"
+        return "provider_unavailable"
+
+    def _can_fallback_to_open_library(
+        self, provider: BookProvider, exc: AppError
+    ) -> bool:
+        return provider.name == "google_books" and isinstance(
+            exc, _BOOK_FALLBACK_ERRORS
+        )
+
+    def _search_with_open_library_fallback(
+        self,
+        provider: BookProvider,
+        exc: AppError,
+        *,
+        query: str,
+        limit: int,
+        offset: int,
+    ) -> tuple[BookProvider, Any, str]:
+        """Use Open Library only when Google Books fails and OL returns items.
+
+        Returning an empty fallback page would hide a real provider failure and
+        mislead the student into thinking nothing exists, so the original safe
+        error is re-raised in that case.
+        """
+        if not self._can_fallback_to_open_library(provider, exc):
+            raise exc
+        logger.warning(
+            "Google Books search failed (%s); trying Open Library fallback.",
+            exc.code,
+        )
+        fallback = self._book_provider("open_library")
+        try:
+            page = fallback.search(query, limit=limit, offset=offset)
+        except AppError:
+            raise exc from None
+        if not page.items:
+            raise exc
+        return fallback, page, self._fallback_reason(exc)
+
+    def _get_book_with_open_library_fallback(
+        self, provider_name: str, book_id: str
+    ) -> BookOut:
+        provider = self._book_provider(provider_name)
+        try:
+            return provider.get(book_id)
+        except AppError as exc:
+            if not self._can_fallback_to_open_library(provider, exc):
+                raise
+            logger.warning(
+                "Google Books detail failed (%s); trying Open Library fallback.",
+                exc.code,
+            )
+            fallback = self._book_provider("open_library")
+            try:
+                return fallback.get(book_id)
+            except AppError:
+                raise exc from None
+
     def _require_video_provider(self) -> VideoProvider:
         if self._video_provider is _UNSET:
             return create_youtube_provider(self.settings)
@@ -501,7 +581,19 @@ class ResourceService:
         bounded_limit = max(1, min(limit, MAX_BOOK_SEARCH_LIMIT))
         bounded_offset = max(0, offset)
         provider = self._book_provider(provider_name)
-        page = provider.search(cleaned, limit=bounded_limit, offset=bounded_offset)
+        fallback_from: str | None = None
+        fallback_reason: str | None = None
+        try:
+            page = provider.search(cleaned, limit=bounded_limit, offset=bounded_offset)
+        except AppError as exc:
+            provider, page, fallback_reason = self._search_with_open_library_fallback(
+                provider,
+                exc,
+                query=cleaned,
+                limit=bounded_limit,
+                offset=bounded_offset,
+            )
+            fallback_from = "google_books"
         self._record_history(
             profile.id,
             resource_type="book",
@@ -510,15 +602,19 @@ class ResourceService:
             query=cleaned,
         )
         self.db.commit()
-        return BookSearchResponse(query=cleaned, **page.model_dump())
+        return BookSearchResponse(
+            query=cleaned,
+            fallback_from=fallback_from,
+            fallback_reason=fallback_reason,
+            **page.model_dump(),
+        )
 
     def get_book(self, profile: Profile, *, provider_name: str, book_id: str) -> BookOut:
-        provider = self._book_provider(provider_name)
-        book = provider.get(book_id)
+        book = self._get_book_with_open_library_fallback(provider_name, book_id)
         self._record_history(
             profile.id,
             resource_type="book",
-            provider=provider.name,
+            provider=book.provider,
             provider_id=book.provider_id,
             action="viewed",
         )
@@ -571,8 +667,9 @@ class ResourceService:
     # ------------------------------------------------------------------
 
     def save_book(self, profile: Profile, payload: SaveBookRequest) -> SavedBookOut:
-        provider = self._book_provider(payload.provider)
-        book = provider.get(payload.provider_id)
+        book = self._get_book_with_open_library_fallback(
+            payload.provider, payload.provider_id
+        )
         existing = self.db.scalar(
             select(SavedBook.id).where(
                 SavedBook.profile_id == profile.id,
@@ -1075,9 +1172,38 @@ class ResourceService:
 
         books: list[BookOut] = []
         seen_books: set[tuple[str, str]] = set()
+        book_fallback_from: str | None = None
+        book_fallback_reason: str | None = None
         if book_provider is not None:
+            active_book_provider = book_provider
             for query in queries:
-                page = book_provider.search(query, limit=bounded_limit, offset=0)
+                try:
+                    page = active_book_provider.search(
+                        query, limit=bounded_limit, offset=0
+                    )
+                except AppError as exc:
+                    if not self._can_fallback_to_open_library(
+                        active_book_provider, exc
+                    ):
+                        raise
+                    logger.warning(
+                        "Google Books recommendation search failed (%s); trying "
+                        "Open Library fallback.",
+                        exc.code,
+                    )
+                    fallback = self._book_provider("open_library")
+                    try:
+                        fallback_page = fallback.search(
+                            query, limit=bounded_limit, offset=0
+                        )
+                    except AppError:
+                        raise exc from None
+                    if not fallback_page.items:
+                        raise exc from None
+                    active_book_provider = fallback
+                    book_fallback_from = book_provider.name
+                    book_fallback_reason = self._fallback_reason(exc)
+                    page = fallback_page
                 for book in page.items:
                     key = (book.provider, book.provider_id)
                     if key not in seen_books:
@@ -1253,6 +1379,8 @@ class ResourceService:
             books=recommended_books,
             videos=recommended_videos,
             message=message,
+            fallback_from=book_fallback_from,
+            fallback_reason=book_fallback_reason,
         )
 
     # ------------------------------------------------------------------

@@ -1,11 +1,20 @@
 # Phase 6 Release Summary
 
-**Release recommendation: `Development complete — external verification pending`**
+**Release status: `Production configuration prepared — deployment, Supabase PostgreSQL/RLS/Storage and browser E2E pending`**
 
 This phase was a repository-wide integration, security, reliability, accessibility,
 database/RLS, deployment-readiness and quality review of Phases 1-5. It did not rebuild
 existing features and did not commit, push, deploy, create paid resources or touch a
 production database.
+
+> **Post-Phase-6 verification update (2026-12-22):** live Gemini
+> (`gemini-3.5-flash-lite` + `gemini-embedding-001`), YouTube Data API v3, Open Library
+> and Google Books → Open Library fallback calls were verified with local backend
+> credentials using a disposable in-memory SQLite probe. Supabase auth settings/JWKS
+> reachability was verified. Direct Google Books remains upstream-blocked (403 with the
+> configured key, 429 quota exhaustion without it). PostgreSQL migration execution,
+> two-user RLS/Storage checks, real-browser E2E and deployment remain open; see
+> `docs/PRODUCTION_READINESS.md` for the current checklist.
 
 ## Fixed during Phase 6
 
@@ -51,18 +60,23 @@ production database.
 - Secrets/artifact scan: no real keys, tracked `.env` files, DB files, `dist/` or
   `node_modules/` tracked; env files ignored by git.
 
-## Not verified (requires external environment)
+## Not verified as of 2026-12-22 (requires external environment/approval)
 - Live Supabase PostgreSQL migration chain, `pgvector`, constraints/indexes and rollback
-  on a separate test database.
+  on a separate test database (`DATABASE_URL` is absent; offline PostgreSQL DDL
+  generation and SQLite chain checks passed).
 - Two-user RLS execution for all Phase 1-5 tables and Storage policies on a real
-  Supabase project.
-- Live Gemini calls (assistant, structured outputs, grounding, summaries, assessments,
-  short-answer grading, mistake explanations, provider failure modes) and
-  human-reviewed grading-quality cases.
-- Live Google Books / Open Library / YouTube integrations.
+  Supabase project, plus live Storage upload/download/delete (`SUPABASE_SERVICE_ROLE_KEY`
+  is absent and the private bucket is not confirmed).
+- Live Supabase Auth sign-in/session-expiry with a real user token (JWKS/auth settings
+  reachability was verified).
+- Human-reviewed grading-quality sample and live provider failure-mode drills (live
+  Gemini happy paths were verified).
+- Direct Google Books success (upstream 403 with key / 429 without key); the Open
+  Library fallback was verified live.
 - Real browser E2E of the full student journey, responsive/theme checks, keyboard and
   screen-reader passes.
-- Actual hosting deployment on Vercel/Netlify and Render/Railway.
+- Actual hosting deployment on Vercel/Netlify and Render/Railway, and post-deploy smoke
+  checks.
 
 ## Documentation and preview deployment assets
 - `docs/DEPLOYMENT.md` - setup, environment variables, hosting steps, verification and

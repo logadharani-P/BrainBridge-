@@ -15,10 +15,11 @@ from app.core.errors import ResourceNotFoundError, ResourceProviderInvalidRespon
 from app.schemas.resources import BookOut, BookSearchPage
 from app.services.resources.base import (
     BookProvider,
-    handle_http_status,
-    parse_json_object,
-    request_with_safe_errors,
+    build_cache_key,
+    build_cooldown_key,
+    request_json_with_policy,
 )
+from app.services.resources.resilience import ProviderHttpPolicy, get_shared_policy
 
 OPEN_LIBRARY_BASE_URL = "https://openlibrary.org"
 _ID_PART = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -251,38 +252,34 @@ class OpenLibraryProvider(BookProvider):
         *,
         timeout_seconds: float = 15.0,
         client: httpx.Client | None = None,
+        policy: ProviderHttpPolicy | None = None,
     ) -> None:
         self._timeout_seconds = timeout_seconds
         self._client = client
+        self._policy = policy or get_shared_policy()
 
-    def _request(self, path: str, params: dict[str, Any] | None = None, *, is_detail: bool = False) -> dict[str, Any]:
+    def _request(
+        self, path: str, params: dict[str, Any] | None = None, *, is_detail: bool = False
+    ) -> dict[str, Any]:
         url = f"{OPEN_LIBRARY_BASE_URL}{path}"
-        if self._client is not None:
-            response = request_with_safe_errors(
-                self._client,
-                "GET",
-                url,
-                display_name=self.display_name,
-                timeout_seconds=self._timeout_seconds,
-                params=params or {},
-            )
-        else:
-            with httpx.Client(timeout=self._timeout_seconds) as client:
-                response = request_with_safe_errors(
-                    client,
-                    "GET",
-                    url,
-                    display_name=self.display_name,
-                    timeout_seconds=self._timeout_seconds,
-                    params=params or {},
-                )
-        handle_http_status(
-            response,
+        request_params = params or {}
+        return request_json_with_policy(
+            self._client,
+            url,
+            params=request_params,
             display_name=self.display_name,
+            timeout_seconds=self._timeout_seconds,
+            policy=self._policy,
+            cache_key=build_cache_key(
+                provider=self.name,
+                credential="",
+                path=path,
+                params=request_params,
+            ),
+            cooldown_key=build_cooldown_key(provider=self.name, credential=""),
             is_detail=is_detail,
             auth_message="Open Library rejected the request. Please try again later.",
         )
-        return parse_json_object(response, display_name=self.display_name)
 
     def search(self, query: str, *, limit: int, offset: int) -> BookSearchPage:
         bounded_limit = max(1, min(limit, 100))

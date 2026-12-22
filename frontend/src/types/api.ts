@@ -418,6 +418,8 @@ export interface BookSearchResponse {
   limit: number;
   offset: number;
   next_offset: number | null;
+  fallback_from?: BookProvider | null;
+  fallback_reason?: string | null;
 }
 
 export interface VideoOut {
@@ -519,6 +521,8 @@ export interface RecommendationsResponse {
   books: RecommendedBook[];
   videos: RecommendedVideo[];
   message: string | null;
+  fallback_from?: BookProvider | null;
+  fallback_reason?: string | null;
 }
 
 export interface SaveBookPayload {

@@ -59,7 +59,7 @@ class Settings(BaseSettings):
     # preventing the whole API from booting.
     ai_provider: str = "gemini"
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     ai_timeout_seconds: float = Field(default=30.0, ge=5.0, le=120.0)
 
     # Embeddings + RAG (Phase 2.3)

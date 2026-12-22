@@ -17,11 +17,26 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.api.deps import get_current_user
+from app.core.config import get_settings
 from app.core.rate_limit import limiter
 from app.core.security import AuthenticatedUser
 from app.database.base import Base
 from app.database.session import get_db
 from app.main import create_app
+
+# Real credentials may exist in the developer's backend/.env. Tests must never
+# read them or make live provider calls, so clear these values to empty (which
+# outranks .env in pydantic-settings) for every test.
+_EXTERNAL_SETTING_NAMES = (
+    "DATABASE_URL",
+    "GEMINI_API_KEY",
+    "YOUTUBE_API_KEY",
+    "GOOGLE_BOOKS_API_KEY",
+    "SUPABASE_URL",
+    "SUPABASE_JWKS_URL",
+    "SUPABASE_JWT_SECRET",
+    "SUPABASE_SERVICE_ROLE_KEY",
+)
 
 
 @pytest.fixture(autouse=True)
@@ -29,6 +44,15 @@ def _reset_rate_limiter() -> Iterator[None]:
     limiter.reset()
     yield
     limiter.reset()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_external_credentials(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    for name in _EXTERNAL_SETTING_NAMES:
+        monkeypatch.setenv(name, "")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
 
 
 @pytest.fixture()

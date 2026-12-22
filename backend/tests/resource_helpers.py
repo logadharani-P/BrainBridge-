@@ -24,6 +24,7 @@ from app.core.security import AuthenticatedUser
 from app.models.profile import Profile, StudentInterest
 from app.services.resources.google_books import GoogleBooksProvider
 from app.services.resources.open_library import OpenLibraryProvider
+from app.services.resources.resilience import ProviderHttpPolicy
 from app.services.resources.youtube import YouTubeProvider
 from tests.conftest import build_client
 
@@ -47,22 +48,40 @@ def google_provider(
     handler: Callable[[httpx.Request], httpx.Response],
     *,
     api_key: str = "",
+    policy: ProviderHttpPolicy | None = None,
 ) -> GoogleBooksProvider:
-    return GoogleBooksProvider(api_key=api_key, timeout_seconds=5.0, client=http_client(handler))
+    return GoogleBooksProvider(
+        api_key=api_key,
+        timeout_seconds=5.0,
+        client=http_client(handler),
+        policy=policy or ProviderHttpPolicy(max_retries=0, quota_cooldown_seconds=0),
+    )
 
 
 def open_library_provider(
     handler: Callable[[httpx.Request], httpx.Response],
+    *,
+    policy: ProviderHttpPolicy | None = None,
 ) -> OpenLibraryProvider:
-    return OpenLibraryProvider(timeout_seconds=5.0, client=http_client(handler))
+    return OpenLibraryProvider(
+        timeout_seconds=5.0,
+        client=http_client(handler),
+        policy=policy or ProviderHttpPolicy(max_retries=0, quota_cooldown_seconds=0),
+    )
 
 
 def youtube_provider(
     handler: Callable[[httpx.Request], httpx.Response],
     *,
     api_key: str = "test-youtube-key",
+    policy: ProviderHttpPolicy | None = None,
 ) -> YouTubeProvider:
-    return YouTubeProvider(api_key=api_key, timeout_seconds=5.0, client=http_client(handler))
+    return YouTubeProvider(
+        api_key=api_key,
+        timeout_seconds=5.0,
+        client=http_client(handler),
+        policy=policy or ProviderHttpPolicy(max_retries=0, quota_cooldown_seconds=0),
+    )
 
 
 def google_volume(
@@ -332,10 +351,13 @@ class ResourceHttp:
 
     def providers(self) -> tuple[GoogleBooksProvider, OpenLibraryProvider, YouTubeProvider]:
         client = self.client()
+        policy = ProviderHttpPolicy(max_retries=0, quota_cooldown_seconds=0)
         return (
-            GoogleBooksProvider(timeout_seconds=5.0, client=client),
-            OpenLibraryProvider(timeout_seconds=5.0, client=client),
-            YouTubeProvider(api_key="test-key", timeout_seconds=5.0, client=client),
+            GoogleBooksProvider(timeout_seconds=5.0, client=client, policy=policy),
+            OpenLibraryProvider(timeout_seconds=5.0, client=client, policy=policy),
+            YouTubeProvider(
+                api_key="test-key", timeout_seconds=5.0, client=client, policy=policy
+            ),
         )
 
 

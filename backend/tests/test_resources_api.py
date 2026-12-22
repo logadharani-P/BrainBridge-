@@ -382,6 +382,76 @@ class TestBookDiscoveryApi:
         assert "Traceback" not in response.text
         assert api.history_for(action="searched") == []
 
+    def test_google_books_rate_limit_falls_back_to_open_library_search(
+        self, api: ResourceApi
+    ) -> None:
+        api.http.raw_overrides["/books/v1/volumes"] = httpx.Response(
+            429,
+            json={
+                "error": {
+                    "errors": [{"reason": "rateLimitExceeded"}],
+                    "message": "Quota exceeded",
+                }
+            },
+        )
+        api.http.open_docs = [
+            open_search_doc(
+                "/works/OL1W",
+                "Python Programming",
+                authors=["Ada Lovelace"],
+                subjects=["Programming"],
+            )
+        ]
+        api.http.open_total = 1
+
+        response = api.client.get(
+            "/api/v1/resources/books/search",
+            params={"q": "python", "provider": "google_books"},
+        )
+        assert response.status_code == 200
+        body = response.json()
+        assert body["provider"] == "open_library"
+        assert body["provider_name"] == "Open Library"
+        assert body["attribution"] == "Open Library API"
+        assert body["fallback_from"] == "google_books"
+        assert body["fallback_reason"] == "quota_or_rate_limit"
+        assert body["items"][0]["provider"] == "open_library"
+        assert body["items"][0]["attribution"] == "Open Library API"
+        assert api.history_for(action="searched")[0].provider == "open_library"
+
+    def test_google_books_auth_failure_falls_back_for_detail_and_saved_book(
+        self, api: ResourceApi
+    ) -> None:
+        api.http.raw_overrides["/books/v1/volumes"] = httpx.Response(
+            403,
+            json={"error": {"errors": [{"reason": "keyInvalid"}]}},
+        )
+        api.http.open_works["works/OL8W"] = open_work(
+            "/works/OL8W", "Fallback Textbook", authors=[{"name": "Open Author"}]
+        )
+
+        detail = api.client.get(
+            "/api/v1/resources/books/google_books/works/OL8W"
+        )
+        assert detail.status_code == 200
+        book = detail.json()
+        assert book["provider"] == "open_library"
+        assert book["provider_id"] == "works/OL8W"
+        assert book["attribution"] == "Open Library API"
+
+        saved = api.client.post(
+            "/api/v1/resources/books/saved",
+            json={"provider": "google_books", "provider_id": "works/OL8W"},
+        )
+        assert saved.status_code == 201
+        saved_body = saved.json()
+        assert saved_body["provider"] == "open_library"
+        assert saved_body["provider_id"] == "works/OL8W"
+        assert saved_body["attribution"] == "Open Library"
+        assert api.count(SavedBook) == 1
+        assert api.history_for(action="viewed")[0].provider == "open_library"
+        assert api.history_for(action="saved")[0].provider == "open_library"
+
 
 # ---------------------------------------------------------------------------
 # Saved books API
@@ -986,6 +1056,49 @@ class TestRecommendationsApi:
         )
         assert response.status_code == 502
         assert error_body(response)["code"] == "resource_provider_unavailable"
+
+    def test_recommendations_fall_back_to_open_library_without_repeated_google_calls(
+        self, api: ResourceApi
+    ) -> None:
+        self._seed_profile(api, interests=["Programming", "Mathematics"])
+        api.http.raw_overrides["/books/v1/volumes"] = httpx.Response(
+            429,
+            json={
+                "error": {
+                    "errors": [{"reason": "rateLimitExceeded"}],
+                    "message": "Quota exceeded",
+                }
+            },
+        )
+        api.http.open_docs = [
+            open_search_doc(
+                "/works/OL10W", "Python Programming", subjects=["Programming"]
+            ),
+            open_search_doc(
+                "/works/OL11W", "Advanced Mathematics", subjects=["Mathematics"]
+            ),
+        ]
+        api.http.open_total = 2
+
+        response = api.client.get(
+            "/api/v1/resources/recommendations",
+            params={"media_type": "books", "limit": 5},
+        )
+        assert response.status_code == 200
+        body = response.json()
+        assert body["fallback_from"] == "google_books"
+        assert body["fallback_reason"] == "quota_or_rate_limit"
+        assert body["books"]
+        assert all(book["provider"] == "open_library" for book in body["books"])
+        assert all(
+            book["attribution"] == "Open Library API" for book in body["books"]
+        )
+        google_requests = [
+            request
+            for request in api.http.requests
+            if "/books/v1/volumes" in request.url.path
+        ]
+        assert len(google_requests) == 1
 
     def test_recommendations_rate_limit(self, api: ResourceApi) -> None:
         self._seed_profile(api, interests=["Programming"])

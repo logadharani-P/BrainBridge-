@@ -14,7 +14,12 @@ _Last updated: 2026-12-22_
 - **Phase 4 — Real Assessments and Meaningful Gamification (complete)**
 - **Phase 5 — Personalized Learning Intelligence and Hardening (complete)**
 - **Phase 6 — Integration, Security, Accessibility and Deployment-Readiness Review
-  (code/local verification complete; external verification pending)**
+  (complete; production configuration prepared, live database/RLS/Storage, browser E2E
+  and deployment pending)**
+
+> Historical phase verification notes below are preserved as written at the time. For the
+> current production-readiness status and open items, see the Phase 6 section at the end
+> and [`docs/PRODUCTION_READINESS.md`](PRODUCTION_READINESS.md).
 
 `/assistant`, `/materials`, `/books`, `/videos`, `/saved`, `/history`,
 `/assessments`, `/assessments/:assessmentId`,
@@ -821,20 +826,24 @@ project:
 ## Next recommended step
 
 Phases 1–6 are implemented (APIs, persistence, migrations, frontend workspaces,
-deterministic/evidence-based personalization, and Phase 6 hardening). Remaining work is
-external verification and deployment:
-1. Configure real credentials (Supabase project + private bucket + pgvector, Gemini key,
-   optional Google Books key, YouTube key) and verify live Gemini assistant/grounding/
-   summaries/assessment generation/grading/explanations, Supabase auth/session expiry,
-   and PostgreSQL/RLS execution of migrations `0003`–`0005` and SQL files `0001`–`0005`.
+deterministic/evidence-based personalization, and Phase 6 hardening). Live Gemini
+(`gemini-3.5-flash-lite` + `gemini-embedding-001`), YouTube Data API v3, Open Library and
+the Google Books → Open Library fallback were verified with local credentials using a
+disposable in-memory SQLite database; direct Google Books remains upstream-blocked
+(403/429). Remaining work is live database/storage verification and deployment:
+1. Supply `DATABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in a safe environment; apply
+   Alembic migrations `0001`–`0005` to the confirmed PostgreSQL/Supabase target and run
+   two-user RLS/Storage checks plus live auth/session-expiry checks.
 2. Run a real-device responsive/accessibility audit, authenticated browser E2E, and a
-   human-reviewed grading-quality/sample study-plan review with real users.
-3. Deploy using `docs/DEPLOYMENT.md` and complete the remaining unchecked items in
-   `docs/PRODUCTION_READINESS.md` (post-deploy checks, backup/restore drill, monitoring).
-4. Future hardening: provider response caching, upstream 429 retry/backoff, streaming
-   replies, OCR for scanned PDFs, external worker queue for document processing,
-   Redis/edge-backed rate limiting for multi-instance deployments, and post-release
-   full Tamil UI localization.
+   human-reviewed grading-quality sample with real users.
+3. Commit/push the prepared changes once approved, deploy the backend on Render using
+   `render.yaml` (after migrations) and the frontend on Vercel with
+   `frontend/vercel.json`; complete post-deploy checks and the remaining unchecked items
+   in `docs/PRODUCTION_READINESS.md` (backup/restore drill, monitoring).
+4. Remaining future hardening: streaming replies, OCR for scanned PDFs, external worker
+   queue for document processing, Redis/edge-backed rate limiting for multi-instance
+   deployments, Open Library exact pagination/semantic signals, and post-release full
+   Tamil UI localization.
 
 ## Phase 6 — Integration, security, accessibility and deployment-readiness review (done)
 
@@ -877,7 +886,10 @@ external verification and deployment:
 **Verification actually run**
 | Check | Command | Result |
 |---|---|---|
-| Backend tests | `.\.venv\Scripts\python.exe -m pytest -q` | **661 passed** |
+| Backend tests | `.\.venv\Scripts\python.exe -m pytest -q` | **672 passed** (after live-verification hardening/fixes) |
+| Live AI/resources verification (in-memory SQLite + real settings) | disposable probe against Gemini, YouTube Data API v3, Google Books/Open Library fallback | Gemini `gemini-3.5-flash-lite` + `gemini-embedding-001` assistant/structured/grounded/summary/flashcards/practice/assessment/grading/explanations OK; YouTube search/detail/save/recommendations OK; Google Books → Open Library fallback OK with `fallback_from=google_books` / `fallback_reason=authentication_failed`; direct Google Books blocked upstream (403 key / 429 no key) |
+| Supabase reachability | JWKS + auth settings endpoints with project URL/publishable key | JWKS 200 (EC key), auth settings 200; backend/frontend project hosts match; no forbidden frontend keys |
+| PostgreSQL DDL offline | `alembic upgrade head --sql` against a fake `postgresql+psycopg://` URL | 22 app tables, 28 indexes, `vector(768)`, JSON columns, `CREATE EXTENSION IF NOT EXISTS vector`, no SQLite artifacts |
 | Dependency consistency | `.\.venv\Scripts\python.exe -m pip check` | `No broken requirements found.` |
 | Alembic chain (isolated temp SQLite DB) | `alembic upgrade head` → `alembic check` → `alembic downgrade base` | Reached `0005_assessments_gamification`; `No new upgrade operations detected.`; downgrade to base succeeded |
 | Frontend typecheck | `npm run typecheck` | **0 errors** |
@@ -886,12 +898,16 @@ external verification and deployment:
 | Secrets/artifacts audit | `git status`, tracked-file/ignored-file checks | No `.env`, DB, `dist/`, `node_modules/` or real keys tracked; only `.env.example` placeholders |
 
 **Not verified here (missing credentials/browser environment)**
-- Real PostgreSQL/Supabase execution of Alembic migrations (`pgvector`, constraints,
+- Live PostgreSQL/Supabase execution of Alembic migrations (`pgvector`, constraints,
   indexes, rollback on separate test DB) and two-user RLS execution for all Phase 1–5
-  tables/Storage.
-- Live Gemini calls and human-reviewed grading-quality cases; live YouTube/Google
-  Books/Open Library calls.
+  tables/Storage; `DATABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are absent and the
+  private Storage bucket is not confirmed.
+- Live Supabase Auth sign-in/session-expiry with a real user token (JWKS/auth settings
+  reachability was verified).
+- Human-reviewed grading-quality cases; live provider failure-mode drills.
 - Real browser authenticated E2E, responsive/theme/keyboard/screen-reader checks, and
-  actual Vercel/Netlify/Render/Railway deployment.
+  actual Vercel/Netlify/Render/Railway deployment. Direct Google Books success remains
+  upstream-blocked (403 key / 429 no key), while the Open Library fallback is verified.
 
-Release recommendation: **Development complete — external verification pending**.
+Release status: **Production configuration prepared — deployment, Supabase
+PostgreSQL/RLS/Storage and browser E2E pending**.

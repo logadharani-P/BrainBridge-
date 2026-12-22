@@ -37,6 +37,126 @@ _STRUCTURED_SYSTEM_RULE = (
     "and nothing else. Do not wrap the JSON in markdown code fences."
 )
 
+_GEMINI_SCHEMA_TYPES = {"string", "integer", "number", "boolean", "array", "object"}
+
+
+def _simplify_gemini_schema(
+    node: object, defs: dict[str, Any], *, depth: int = 0
+) -> dict[str, Any]:
+    """Convert a Pydantic JSON Schema into a Gemini-safe response schema.
+
+    Gemini Developer API rejects some standard JSON Schema keywords and complex
+    combinations (for example ``additionalProperties``, numeric bounds and many
+    nested array/length constraints) with a 400 "too many states" error. The
+    model still returns JSON which is strictly validated against the full
+    Pydantic schema locally by ``_parse_structured``, so this wire schema keeps
+    only structural facts: types, properties, required fields, enums, array
+    items and nullable unions.
+    """
+    if not isinstance(node, dict) or depth > 25:
+        return {"type": "string"}
+
+    ref = node.get("$ref")
+    if isinstance(ref, str):
+        target = defs.get(ref.rsplit("/", 1)[-1])
+        if isinstance(target, dict):
+            return _simplify_gemini_schema(target, defs, depth=depth + 1)
+        return {"type": "string"}
+
+    union = node.get("anyOf") or node.get("oneOf")
+    if isinstance(union, list):
+        non_null_raw = [
+            branch
+            for branch in union
+            if not (isinstance(branch, dict) and branch.get("type") == "null")
+        ]
+        nullable = len(non_null_raw) != len(union)
+        branches = [
+            _simplify_gemini_schema(branch, defs, depth=depth + 1)
+            for branch in non_null_raw
+        ]
+        if not branches:
+            result: dict[str, Any] = {"type": "string"}
+        elif len(branches) == 1:
+            result = dict(branches[0])
+        else:
+            result = {"any_of": branches}
+        if nullable:
+            result["nullable"] = True
+        return result
+
+    node_type = node.get("type")
+    nullable = False
+    if isinstance(node_type, list):
+        non_null_types = [item for item in node_type if item != "null"]
+        nullable = len(non_null_types) != len(node_type)
+        if len(non_null_types) == 1:
+            node_type = non_null_types[0]
+        elif non_null_types:
+            result = {
+                "any_of": [
+                    _simplify_gemini_schema(
+                        {**node, "type": item}, defs, depth=depth + 1
+                    )
+                    for item in non_null_types
+                ]
+            }
+            if nullable:
+                result["nullable"] = True
+            return result
+        else:
+            return {"type": "string"}
+
+    enum_values = node.get("enum")
+    if isinstance(enum_values, list) and enum_values:
+        if all(isinstance(value, str) for value in enum_values):
+            result = {"type": "string", "enum": list(enum_values)}
+        else:
+            result = {"type": "string"}
+        if nullable:
+            result["nullable"] = True
+        return result
+
+    if node_type == "array":
+        raw_items = node.get("items")
+        items = (
+            _simplify_gemini_schema(raw_items, defs, depth=depth + 1)
+            if isinstance(raw_items, dict)
+            else {"type": "string"}
+        )
+        result = {"type": "array", "items": items}
+    elif node_type == "object":
+        raw_properties = node.get("properties")
+        if isinstance(raw_properties, dict) and raw_properties:
+            result = {
+                "type": "object",
+                "properties": {
+                    str(name): _simplify_gemini_schema(value, defs, depth=depth + 1)
+                    for name, value in raw_properties.items()
+                },
+            }
+            required = node.get("required")
+            if isinstance(required, list) and required:
+                result["required"] = [str(name) for name in required]
+        else:
+            result = {"type": "object"}
+    elif node_type in _GEMINI_SCHEMA_TYPES:
+        result = {"type": node_type}
+    else:
+        result = {"type": "string"}
+
+    if nullable:
+        result["nullable"] = True
+    return result
+
+
+def gemini_response_schema(schema: type[BaseModel]) -> dict[str, Any]:
+    """Return the wire schema passed to Gemini for ``schema``."""
+    raw = schema.model_json_schema()
+    raw_defs = raw.get("$defs")
+    defs = raw_defs if isinstance(raw_defs, dict) else {}
+    return _simplify_gemini_schema(raw, defs)
+
 
 def _strip_json_fences(text: str) -> str:
     """Remove a single surrounding markdown code fence, if present.
@@ -130,7 +250,7 @@ class GeminiProvider(AIProvider):
             request,
             response_mime_type="application/json",
             extra_system_instruction=_STRUCTURED_SYSTEM_RULE,
-            response_schema=schema,
+            response_schema=gemini_response_schema(schema),
         )
         ai_response = self._to_ai_response(response)
         data = self._parse_structured(ai_response.text, schema)

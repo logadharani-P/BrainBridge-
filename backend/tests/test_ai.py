@@ -47,7 +47,7 @@ def settings_with(**overrides: Any) -> Settings:
     base: dict[str, Any] = {
         "ai_provider": "gemini",
         "gemini_api_key": "",
-        "gemini_model": "gemini-2.5-flash",
+        "gemini_model": "gemini-3.5-flash-lite",
         "ai_timeout_seconds": 30.0,
     }
     base.update(overrides)
@@ -288,7 +288,14 @@ class TestGeminiStructured:
         call = models.calls[0]
         config = call["config"]
         assert config.response_mime_type == "application/json"
-        assert config.response_schema is TopicSummary
+        assert config.response_schema == {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+                "key_points": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["title", "key_points"],
+        }
         assert "valid JSON" in config.system_instruction
         assert config.system_instruction.startswith("You are a patient engineering tutor.")
 
@@ -327,6 +334,58 @@ class TestGeminiStructured:
         )
         with pytest.raises(AIInvalidResponseError):
             provider.generate_structured(simple_request(), TopicSummary)
+
+    def test_wire_schema_strips_provider_incompatible_constraints(self) -> None:
+        from app.schemas.assessment import AIQuestionBatch
+        from app.schemas.study import PracticeQuestionBatch
+        from app.services.ai.gemini_provider import gemini_response_schema
+
+        practice = gemini_response_schema(PracticeQuestionBatch)
+        question = practice["properties"]["questions"]["items"]
+        assert practice["required"] == ["questions"]
+        assert question["properties"]["question_type"]["enum"] == [
+            "mcq",
+            "short_answer",
+            "conceptual",
+            "revision",
+        ]
+        # Nullable fields use Gemini's nullable flag instead of anyOf/null branches.
+        assert question["properties"]["options"]["type"] == "array"
+        assert question["properties"]["options"]["nullable"] is True
+        assert question["properties"]["page_number"] == {
+            "type": "integer",
+            "nullable": True,
+        }
+
+        assessment = gemini_response_schema(AIQuestionBatch)
+        item = assessment["properties"]["questions"]["items"]
+        correct = item["properties"]["correct_answer"]
+        assert "any_of" in correct
+        assert {branch["type"] for branch in correct["any_of"]} == {"string", "array"}
+
+        for schema in (practice, assessment):
+            rendered = repr(schema)
+            assert "additionalProperties" not in rendered
+            assert "additional_properties" not in rendered
+            assert "maxItems" not in rendered
+            assert "minLength" not in rendered
+            assert "minimum" not in rendered
+            assert "$ref" not in rendered
+
+    def test_wire_schema_is_passed_instead_of_raw_pydantic_model(self) -> None:
+        from app.schemas.assessment import ShortAnswerEvaluation
+
+        payload = '{"verdict": "correct", "confidence": "high", "feedback": "Good."}'
+        provider, models = build_provider(fake_response(payload))
+        result = provider.generate_structured(simple_request(), ShortAnswerEvaluation)
+        assert result.data.verdict == "correct"
+        schema = models.calls[0]["config"].response_schema
+        assert isinstance(schema, dict)
+        assert schema["properties"]["verdict"]["enum"] == [
+            "correct",
+            "incorrect",
+            "uncertain",
+        ]
 
 
 # ---------------------------------------------------------------------------
@@ -470,7 +529,7 @@ class TestAIStatusEndpoint:
         assert response.status_code == 200
         assert response.json() == {
             "provider": "gemini",
-            "model": "gemini-2.5-flash",
+            "model": "gemini-3.5-flash-lite",
             "configured": False,
             "timeout_seconds": 30.0,
         }

@@ -27,6 +27,7 @@ from app.services.resources.factory import (
 )
 from app.services.resources.google_books import GoogleBooksProvider
 from app.services.resources.open_library import OpenLibraryProvider
+from app.services.resources.resilience import ProviderHttpPolicy
 from app.services.resources.youtube import (
     YouTubeProvider,
     parse_iso8601_duration,
@@ -235,6 +236,134 @@ class TestGoogleBooksProvider:
         provider = create_google_books_provider(make_resource_settings())
         assert isinstance(provider, GoogleBooksProvider)
         assert provider.name == "google_books"
+
+    def test_successful_responses_are_cached_across_provider_instances(self) -> None:
+        requests: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return httpx.Response(
+                200,
+                json={
+                    "totalItems": 1,
+                    "items": [google_volume("vol-cache", "Cached Book")],
+                },
+            )
+
+        policy = ProviderHttpPolicy(max_retries=0, quota_cooldown_seconds=0)
+        first = GoogleBooksProvider(
+            api_key="same-key",
+            timeout_seconds=5.0,
+            client=http_client(handler),
+            policy=policy,
+        )
+        second = GoogleBooksProvider(
+            api_key="same-key",
+            timeout_seconds=5.0,
+            client=http_client(handler),
+            policy=policy,
+        )
+        page1 = first.search("python", limit=5, offset=0)
+        page2 = second.search("python", limit=5, offset=0)
+        assert len(requests) == 1
+        assert page1.items[0].title == page2.items[0].title == "Cached Book"
+        # The key travels upstream but is absent from the cache key.
+        assert requests[0].url.params["key"] == "same-key"
+
+    def test_transient_5xx_retries_are_bounded_with_backoff(self) -> None:
+        requests: list[httpx.Request] = []
+        sleeps: list[float] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return httpx.Response(503, json={"error": {"message": "busy"}})
+
+        policy = ProviderHttpPolicy(
+            max_retries=2,
+            retry_backoff_seconds=0.25,
+            cache_ttl_seconds=0,
+            quota_cooldown_seconds=0,
+            sleep=sleeps.append,
+        )
+        provider = google_provider(handler, policy=policy)
+        with pytest.raises(ResourceProviderUnavailableError):
+            provider.search("python", limit=5, offset=0)
+        assert len(requests) == 3
+        assert sleeps == [0.25, 0.5]
+
+    def test_timeout_retries_are_bounded_and_can_recover(self) -> None:
+        attempts: list[int] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            attempts.append(1)
+            if len(attempts) < 3:
+                raise httpx.ReadTimeout("slow", request=request)
+            return httpx.Response(200, json={"totalItems": 0})
+
+        policy = ProviderHttpPolicy(
+            max_retries=2,
+            retry_backoff_seconds=0.1,
+            quota_cooldown_seconds=0,
+            sleep=lambda _: None,
+        )
+        provider = google_provider(handler, policy=policy)
+        page = provider.search("python", limit=5, offset=0)
+        assert page.items == []
+        assert len(attempts) == 3
+
+    def test_non_transient_errors_are_not_retried(self) -> None:
+        requests: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return httpx.Response(404, json={"error": {"message": "missing"}})
+
+        policy = ProviderHttpPolicy(max_retries=2, quota_cooldown_seconds=0)
+        provider = google_provider(handler, policy=policy)
+        with pytest.raises(ResourceNotFoundError):
+            provider.get("missing")
+        assert len(requests) == 1
+
+    def test_exhausted_quota_is_not_retried_and_starts_cooldown(self) -> None:
+        now = [100.0]
+        requests: list[httpx.Request] = []
+        sleeps: list[float] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            if len(requests) == 1:
+                return httpx.Response(429, json={"error": {"message": "quota"}})
+            return httpx.Response(
+                200,
+                json={
+                    "totalItems": 1,
+                    "items": [google_volume("vol-recovered", "Recovered Book")],
+                },
+            )
+
+        policy = ProviderHttpPolicy(
+            max_retries=2,
+            retry_backoff_seconds=0.25,
+            cache_ttl_seconds=0,
+            quota_cooldown_seconds=300,
+            clock=lambda: now[0],
+            sleep=sleeps.append,
+        )
+        provider = google_provider(handler, api_key="quota-key", policy=policy)
+        with pytest.raises(ResourceProviderRateLimitError):
+            provider.search("python", limit=5, offset=0)
+        assert len(requests) == 1
+        assert sleeps == []
+
+        # While cooling down, no upstream request is attempted.
+        with pytest.raises(ResourceProviderRateLimitError):
+            provider.search("python", limit=5, offset=0)
+        assert len(requests) == 1
+
+        now[0] += 301
+        page = provider.search("python", limit=5, offset=0)
+        assert len(requests) == 2
+        assert page.items[0].title == "Recovered Book"
 
 
 class TestOpenLibraryProvider:
@@ -525,6 +654,41 @@ class TestYouTubeProvider:
         page = provider.search("nothing", limit=10)
         assert page.items == []
         assert len(http.requests) == 1
+
+    def test_search_cache_and_quota_cooldown_avoid_repeated_quota_spend(self) -> None:
+        now = [50.0]
+        sleeps: list[float] = []
+        http = ResourceHttp()
+        http.youtube_search_items = []
+        policy = ProviderHttpPolicy(
+            max_retries=2,
+            cache_ttl_seconds=300,
+            quota_cooldown_seconds=120,
+            clock=lambda: now[0],
+            sleep=sleeps.append,
+        )
+        first = youtube_provider(http.handler, policy=policy)
+        second = youtube_provider(http.handler, policy=policy)
+        first.search("cached", limit=5)
+        second.search("cached", limit=5)
+        assert len(http.requests) == 1
+
+        http.raw_overrides["/youtube/v3/search"] = httpx.Response(
+            429, json={"error": {"errors": [{"reason": "quotaExceeded"}]}}
+        )
+        with pytest.raises(ResourceProviderRateLimitError):
+            first.search("fresh", limit=5)
+        request_count = len(http.requests)
+        # Quota failures are not retried and further calls fail fast.
+        with pytest.raises(ResourceProviderRateLimitError):
+            first.search("another", limit=5)
+        assert len(http.requests) == request_count
+        assert sleeps == []
+
+        now[0] += 121
+        with pytest.raises(ResourceProviderRateLimitError):
+            first.search("after-cooldown", limit=5)
+        assert len(http.requests) == request_count + 1
 
     def test_search_invalid_shapes_and_invalid_json(self) -> None:
         for response in (

@@ -75,6 +75,8 @@ class BookSearchPage(BaseModel):
 
 class BookSearchResponse(BookSearchPage):
     query: str
+    fallback_from: BookProvider | None = None
+    fallback_reason: str | None = None
 
 
 class VideoOut(BaseModel):
@@ -258,3 +260,5 @@ class RecommendationsOut(BaseModel):
     books: list[RecommendedBookOut] = Field(default_factory=list)
     videos: list[RecommendedVideoOut] = Field(default_factory=list)
     message: str | None = None
+    fallback_from: BookProvider | None = None
+    fallback_reason: str | None = None

@@ -198,12 +198,16 @@ Goal: a runnable, authenticated, persisted application shell with no fabricated 
 - [x] Updated `README.md`, `docs/ARCHITECTURE.md`, `docs/BUILD_STATUS.md` and this plan
 
 **Not yet done (honest gaps)**
-- [ ] Live verification against Google Books/Open Library/YouTube and PostgreSQL/RLS
-  (no provider keys or Supabase/PostgreSQL project exist in this workspace; tests use
-  mocked HTTP transports and a mocked frontend API client)
-- [ ] Provider response caching, upstream 429 retry/backoff, Open Library exact
-  pagination and embedding-based/semantic recommendation signals beyond the transparent
-  metadata/activity rules
+- [x] Live verification against YouTube Data API v3, Open Library and Google Books →
+  Open Library fallback (search, detail, save, saved list, history, recommendations);
+  direct Google Books remains upstream-blocked (403 permission failure with the
+  configured key, 429 quota exhaustion without it).
+- [ ] Live PostgreSQL/RLS execution, Supabase Storage and real-browser E2E (tests use
+  mocked HTTP transports and a mocked frontend API client).
+- [x] Bounded provider response caching, upstream 429/quota cooldown and bounded
+  retry/backoff for transient failures.
+- [ ] Open Library exact pagination and embedding-based/semantic recommendation signals
+  beyond the transparent metadata/activity rules
 
 ## Phase 4 — Assessments and gamification (done)
 
@@ -329,13 +333,18 @@ Goal: a runnable, authenticated, persisted application shell with no fabricated 
       `docs/PRODUCTION_READINESS.md`, `docs/PHASE6_RELEASE_SUMMARY.md`) added; no
       deployment performed.
 - [x] Regression tests added for JWT issuer, CORS, oversized/chunked requests,
-      production docs hiding and tampered storage path; backend `661 passed`, `pip check`
-      clean, SQLite Alembic chain `upgrade head -> check -> downgrade base`, frontend
-      typecheck, `151 passed / 21 files`, production build succeeds.
+      production docs hiding and tampered storage path; backend `672 passed`, `pip check`
+      clean, SQLite Alembic chain `upgrade head -> check -> downgrade base`, offline
+      PostgreSQL DDL generation, frontend typecheck, `151 passed / 21 files`, production
+      build succeeds.
+- [x] Live Gemini (`gemini-3.5-flash-lite` + `gemini-embedding-001`) and live
+      YouTube/Open Library/Google Books-fallback verification with real credentials using
+      a disposable in-memory SQLite database; `render.yaml`, backend default and docs
+      aligned to the tested Gemini model; Supabase auth JWKS/settings reachable.
 - [ ] External verification still open: live PostgreSQL/Supabase migration + two-user RLS
-      execution, live Supabase Storage/Auth flows, live Gemini and grading-quality review,
-      live resource-provider APIs, real-browser authenticated E2E/responsive/a11y pass,
-      and actual hosting deployment.
+      execution, live Supabase Storage/Auth session flows, human-reviewed
+      grading-quality sample, real-browser authenticated E2E/responsive/a11y pass, and
+      actual hosting deployment.
 
 ## Engineering rules applied throughout
 

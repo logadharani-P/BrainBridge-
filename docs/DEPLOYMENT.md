@@ -66,6 +66,7 @@ Required production environment variables (see `backend/.env.example`):
 | `SUPABASE_SERVICE_ROLE_KEY` | Server-only service role key for private Storage |
 | `SUPABASE_STORAGE_BUCKET` | `study-materials` (must match the private bucket and SQL) |
 | `GEMINI_API_KEY` | Server-only Gemini key |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` (tested production model; `gemini-2.5-flash` was unavailable to the configured key) |
 | `YOUTUBE_API_KEY` | Server-only YouTube Data API v3 key |
 | `GOOGLE_BOOKS_API_KEY` | Optional; raises Google Books quota |
 | `PUBLIC_API_DOCS` | Keep `false` in production unless intentionally exposing docs |
@@ -97,13 +98,18 @@ Set these **public** build-time variables:
 | `VITE_SUPABASE_ANON_KEY` | Supabase anon public key (RLS-protected) |
 | `VITE_API_BASE_URL` | `https://<api-host>/api/v1` |
 
+Production builds must set `VITE_API_BASE_URL` to the deployed Render API URL (never
+`localhost`); Vite bakes these variables in at build time, so redeploy the Vercel project
+after changing them. Add the final Vercel production origin to the backend
+`CORS_ORIGINS` variable on Render.
+
 Never add `SUPABASE_SERVICE_ROLE_KEY`, `DATABASE_URL`, `GEMINI_API_KEY`,
 `YOUTUBE_API_KEY`, `GOOGLE_BOOKS_API_KEY`, JWT secrets, or any other secret to frontend
 variables. `VITE_*` values are public.
 
 ## 4. Post-deploy verification
 
-1. `GET https://<api-host>/health` returns 200 with `database: ok`, `ai_configured` and
+1. `GET https://<api-host>/health` returns 200 with `database: connected`, `ai_configured` and
    `auth_configured` values matching the environment; `/docs` returns 404 in production.
 2. CORS preflight from the production frontend origin succeeds; an unlisted origin is
    rejected. `Access-Control-Allow-Credentials` is absent.

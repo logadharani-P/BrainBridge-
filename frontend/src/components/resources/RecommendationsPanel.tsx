@@ -16,6 +16,7 @@ import type {
   VideoOut,
 } from '@/types/api';
 import {
+  bookProviderLabel,
   formatBasisLabel,
   resourceErrorMessage,
   savedForBook,
@@ -69,6 +70,12 @@ export function RecommendationsPanel({
         <>
           {(data.basis.length > 0 || data.activity.length > 0) && (
             <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-card p-3.5">
+              {data.fallback_from && (
+                <p className="text-xs text-muted" role="status">
+                  {bookProviderLabel(data.fallback_from)} was unavailable, so
+                  recommendations come from Open Library.
+                </p>
+              )}
               {data.basis.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs font-medium text-muted">Based on:</span>
