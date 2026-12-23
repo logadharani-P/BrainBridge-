@@ -106,8 +106,36 @@ class TestGoogleBooksProvider:
     def test_search_sends_configured_api_key(self) -> None:
         http = ResourceHttp()
         provider = google_provider(http.handler, api_key="test-google-key")
-        provider.search("math", limit=5, offset=0)
+        page = provider.search("math", limit=5, offset=0)
         assert http.requests[0].url.params["key"] == "test-google-key"
+        assert "test-google-key" not in page.model_dump_json()
+
+    def test_factory_uses_google_books_api_key_from_environment(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from app.core.config import Settings
+
+        monkeypatch.setenv("GOOGLE_BOOKS_API_KEY", "env-google-key")
+        settings = Settings(_env_file=None)
+        http = ResourceHttp()
+        provider = create_google_books_provider(settings, client=http.client())
+
+        page = provider.search("environment book", limit=5, offset=0)
+
+        assert settings.google_books_api_key == "env-google-key"
+        assert http.requests[0].url.params["key"] == "env-google-key"
+        assert "env-google-key" not in page.model_dump_json()
+
+    def test_missing_or_blank_api_key_is_omitted_from_upstream_requests(self) -> None:
+        for index, api_key in enumerate(("", "   ")):
+            http = ResourceHttp()
+            settings = make_resource_settings(google_books_api_key=api_key)
+            provider = create_google_books_provider(settings, client=http.client())
+
+            page = provider.search(f"missing key {index}", limit=5, offset=0)
+
+            assert "key" not in http.requests[0].url.params
+            assert page.provider == "google_books"
 
     def test_search_handles_missing_metadata_without_inventing_values(self) -> None:
         http = ResourceHttp()

@@ -17,6 +17,8 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.security import AuthenticatedUser
 from app.models.resource import ResourceHistory, SavedBook, SavedVideo
+from app.services.resources.google_books import GoogleBooksProvider
+from app.services.resources.resilience import ProviderHttpPolicy
 from tests.conftest import build_client
 from tests.resource_helpers import (
     ResourceHttp,
@@ -240,6 +242,50 @@ class TestBookDiscoveryApi:
         other_history = other_api.client.get("/api/v1/resources/history").json()
         assert other_history["total"] == 0
 
+    def test_google_books_api_key_is_sent_upstream_but_not_exposed(
+        self,
+        resource_http: ResourceHttp,
+        providers: tuple[Any, Any, Any],
+        session_factory: sessionmaker[Session],
+        student_a: AuthenticatedUser,
+    ) -> None:
+        _, open_library, youtube = providers
+        resource_http.google_items = [
+            google_volume("vol-key", "Server Side Metadata", authors=["Ada Lovelace"])
+        ]
+        resource_http.google_total_items = 1
+        google = GoogleBooksProvider(
+            api_key="test-google-books-key",
+            timeout_seconds=5.0,
+            client=resource_http.client(),
+            policy=ProviderHttpPolicy(max_retries=0, quota_cooldown_seconds=0),
+        )
+        client = build_resource_client(
+            session_factory,
+            student_a,
+            google_books=google,
+            open_library=open_library,
+            youtube=youtube,
+        )
+
+        response = client.get(
+            "/api/v1/resources/books/search", params={"q": "server side metadata"}
+        )
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["provider"] == "google_books"
+        assert body["provider_name"] == "Google Books"
+        assert body["attribution"] == "Google Books API"
+        assert body["items"][0]["attribution"] == "Google Books API"
+        google_requests = [
+            request
+            for request in resource_http.requests
+            if "/books/v1/volumes" in request.url.path
+        ]
+        assert google_requests[0].url.params["key"] == "test-google-books-key"
+        assert "test-google-books-key" not in response.text
+
     def test_open_library_search_alternative(self, api: ResourceApi) -> None:
         api.http.open_docs = [
             open_search_doc(
@@ -415,6 +461,35 @@ class TestBookDiscoveryApi:
         assert body["attribution"] == "Open Library API"
         assert body["fallback_from"] == "google_books"
         assert body["fallback_reason"] == "quota_or_rate_limit"
+        assert body["items"][0]["provider"] == "open_library"
+        assert body["items"][0]["attribution"] == "Open Library API"
+        assert api.history_for(action="searched")[0].provider == "open_library"
+
+    def test_google_books_timeout_falls_back_to_open_library_search(
+        self, api: ResourceApi
+    ) -> None:
+        api.http.error_overrides["/books/v1/volumes"] = httpx.ReadTimeout("slow")
+        api.http.open_docs = [
+            open_search_doc(
+                "/works/OL20W",
+                "Python Timeout Fallback",
+                authors=["Ada Lovelace"],
+                subjects=["Programming"],
+            )
+        ]
+        api.http.open_total = 1
+
+        response = api.client.get(
+            "/api/v1/resources/books/search",
+            params={"q": "python timeout", "provider": "google_books"},
+        )
+        assert response.status_code == 200
+        body = response.json()
+        assert body["provider"] == "open_library"
+        assert body["provider_name"] == "Open Library"
+        assert body["attribution"] == "Open Library API"
+        assert body["fallback_from"] == "google_books"
+        assert body["fallback_reason"] == "timeout"
         assert body["items"][0]["provider"] == "open_library"
         assert body["items"][0]["attribution"] == "Open Library API"
         assert api.history_for(action="searched")[0].provider == "open_library"
