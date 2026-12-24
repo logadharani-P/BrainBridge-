@@ -766,3 +766,11 @@ key are public by design.
   verification and release recommendation
 - `render.yaml`, `frontend/vercel.json`, `frontend/netlify.toml` — preview deployment
   configs (no deployment performed)
+
+## 🚀 Live Demo
+
+**BrainBridge is deployed and accessible online!**
+
+🌐 **Live Application:** [https://brain-bridge-5417.vercel.app/](https://brain-bridge-5417.vercel.app/)
+
+Open the link above to access BrainBridge, register or log in, and explore the application.
